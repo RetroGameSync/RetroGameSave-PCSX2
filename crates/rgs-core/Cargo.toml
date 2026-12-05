@@ -1,0 +1,15 @@
+[package]
+name = "rgs-core"
+description = "Emulator-independent core of RetroGameSync: hashing, manifests (snapshots, sync engine to follow)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+rgs-adapter-api.workspace = true
+serde.workspace = true
+sha2.workspace = true
+rusqlite.workspace = true
+serde_json.workspace = true

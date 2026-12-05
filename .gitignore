@@ -1,0 +1,8 @@
+/target/
+*.rs.bk
+# Never commit console firmware, game images or test runs
+*.iso
+*.chd
+*.cso
+/C/RGS-Test/
+bios/

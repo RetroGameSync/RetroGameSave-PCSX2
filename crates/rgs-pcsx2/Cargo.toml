@@ -1,0 +1,13 @@
+[package]
+name = "rgs-pcsx2"
+description = "PCSX2 adapter for RetroGameSync (read-only discovery and validation; independent reimplementation, no PCSX2 code)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+rgs-adapter-api.workspace = true
+serde.workspace = true
+dirs.workspace = true

@@ -1,0 +1,20 @@
+[package]
+name = "rgs-cli"
+description = "RetroGameSync command-line client (Phase 1: read-only scan)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "rgs"
+path = "src/main.rs"
+
+[dependencies]
+rgs-adapter-api.workspace = true
+rgs-core.workspace = true
+rgs-pcsx2.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+dirs.workspace = true

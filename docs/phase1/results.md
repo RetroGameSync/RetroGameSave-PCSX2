@@ -1,0 +1,68 @@
+# Phase 1 — runtime checks
+
+Manual end-to-end checks of the `rgs` CLI against PCSX2 2.8.2 on Windows 11, using a copy of an
+isolated Phase 0 test profile (`C:\RGS-Test\…`, never the real PCSX2 data root). Test title:
+Syberia II (SLES-52831), slot 1 = folder card, slot 2 = raw card (unformatted).
+
+## M5-E2E-1 — launcher mode session (2026-12-05)
+
+`rgs launch --data-root C:\RGS-Test\m5-e2e\PCSX2 --state C:\RGS-Test\m5-state --game "…\Syberia II.chd"`
+
+| Step | Result |
+|---|---|
+| Pre-launch backup | 3 units stored (#1 card meta, #2 save dir, #3 raw card) |
+| Command line | `pcsx2-qt.exe -datapath C:\RGS-Test\m5-e2e -batch -- <image>` |
+| `rgs restore … --yes` and `rgs snapshot` while the session ran | Both refused: session lock held |
+| User loaded the save, saved again, closed PCSX2 | PCSX2 exited with code 0 after ~2.5 min |
+| Post-session backup | Exactly 1 unit changed (save dir → #4); card meta and raw card unchanged (content hash, despite PCSX2 closing both) |
+
+[R] Session-boundary backup in Mode A works; process exit is a sufficient "cards are on disk"
+signal for folder cards (consistent with Phase 0 T1b/T3).
+
+## M5-E2E-2 — restored save loads in PCSX2 (2026-12-05)
+
+1. `rgs restore --snapshot 2 --yes` replaced the save directory with the pre-session version;
+   the session's save was kept as version #4. `rgs verify`: all OK.
+2. Second `rgs launch` session: the user confirmed **the restored save appears in the game's load
+   screen and loads**. Closed without saving; post-session backup reported 0 changed units.
+
+[R] A save directory restored by `rgs` (staged, verified, swapped as a whole) is accepted by
+PCSX2 and the game. Complements Phase 0 T8 (manual transplant).
+
+## Also exercised
+
+- `rgs watch --iterations 2 --settle 1`: immediate backup while PCSX2 is not running, 0 changes.
+- Synthetic `.binx` orphan (`C:\RGS-Test\scan-orphan`): `rgs scan` reports
+  `pcsx2.orphan_temp_card` and exits with 2. `rgs launch` refuses to start PCSX2 on any blocking
+  finding; exercised in M6-FX-1 below.
+
+## M6-FX-1 — crash leftover secured, launch blocked, converted (2026-12-05)
+
+Fixture built from real Phase 0 artefacts: the stale `RgsSlot1.bin` from T5c (without the save) plus
+the backed-up T5c leftover (with the save) placed as `RgsSlot1.binx`.
+
+| Step | Result |
+|---|---|
+| `rgs scan` | `pcsx2.orphan_temp_card` (Error); leftover listed as unit `RgsSlot1.bin :: RgsSlot1.binx` (`crash_leftover`); exit 2 |
+| `rgs launch --game …` | Backed up both units first (leftover → #1), then **refused to start PCSX2**; no PCSX2 process started |
+| `rgs orphan --card RgsSlot1.bin --convert` | Shows the plan only |
+| … `--yes` | Converted from the verified stored copy (#1 → #3), replaced `RgsSlot1.bin` via the restore engine (old content kept as #4), removed the leftover only after re-hashing it against #1 |
+| Independent check | SHA-256 of the new `RgsSlot1.bin` equals a PowerShell reimplementation of the ECC strip (512 of every 528 bytes) of the leftover |
+| `rgs verify` | All OK |
+
+[V] The conversion matches PCSX2's own close-time conversion (`ConvertRAWtoNoECC`,
+`MemoryCardFile.cpp:124-152`). Whether PCSX2 loads the converted card: see M6-E2E-1.
+
+Known cosmetic issue: the pre-restore backup during `--convert` records a second version with the
+same content as the pre-launch one (#2 and #4 are identical; blobs are deduplicated), because the
+head had already moved to the converted version.
+
+## M6-E2E-1 — recovered card loads in PCSX2 (2026-12-05)
+
+`rgs launch` on the fixture after `rgs orphan --convert`. The user confirmed: **the Syberia II save
+that PCSX2 had lost in Phase 0 T5c appears in the load screen and loads.** Closed without saving;
+PCSX2 exited with code 0 and the post-session backup found 0 changed units, i.e. PCSX2's own
+`.bin → .binx → .bin` round trip reproduced our converted image byte for byte.
+
+[R] Crash recovery for no-ECC cards works end to end: leftover secured → launch blocked →
+converted → PCSX2 accepts the card and the save.
