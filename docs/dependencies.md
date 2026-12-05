@@ -86,6 +86,13 @@ crates above) and re-run this check; consider `cargo-deny` to enforce an allow-l
 | PCSX2 2.8.2 binary | GPL-3.0-or-later | Runtime validation target (Phase 0) |
 | `GameIndex.yaml` (PCSX2) | Repository license (GPL), presumed | Possible runtime lookup from the user's install. Not bundled |
 
+## Project texts
+
+| Item | Source | License / note |
+|---|---|---|
+| `LICENSE` (AGPL-3.0 full text) | https://www.gnu.org/licenses/agpl-3.0.txt, fetched 2026-12-05, SHA-256 `0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0` | Verbatim copying permitted by the FSF; unmodified |
+| Contributor Covenant 2.1 | Adopted by reference in `CODE_OF_CONDUCT.md` (not copied) | CC BY 4.0 |
+
 ## Test data
 
 | Item | Source | License / note |
