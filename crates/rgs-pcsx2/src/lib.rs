@@ -9,8 +9,10 @@
 pub mod config;
 pub mod discover;
 pub mod format;
+pub mod iconsys;
 pub mod ini;
 pub mod launch;
+pub mod mcfs;
 pub mod process;
 pub mod validate;
 

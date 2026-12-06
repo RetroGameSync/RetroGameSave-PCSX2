@@ -9,12 +9,12 @@
 //! - `verify`   re-hashes every stored version
 
 use rgs_adapter_api::{SaveUnit, Severity, UnitKind};
-use rgs_core::db::StateDb;
+use rgs_app::{checksum_only_change, lock_and_gate, profile_id, run_recovery, snapshot_all, Pcsx2Env, Probe, SnapLine, State};
 use rgs_core::manifest::UnitManifest;
+use rgs_core::session::ProcessProbe;
 use rgs_core::snapshot::{assess, snapshot_unit, verify_all, SnapshotOutcome, UnitStatus};
-use rgs_core::restore::{export, recover, restore, RecoveryAction, RestoreEnv, RestoreOutcome, RestoreRequest};
-use rgs_core::session::{check_quiescent, ProcessProbe, SessionLock, WatchAction, Watcher};
-use rgs_core::store::Store;
+use rgs_core::restore::{export, restore, RecoveryAction, RestoreOutcome, RestoreRequest};
+use rgs_core::session::{check_quiescent, WatchAction, Watcher};
 use rgs_core::time::format_utc;
 use rgs_pcsx2::config::LocateOptions;
 use rgs_pcsx2::Pcsx2Adapter;
@@ -30,6 +30,7 @@ USAGE:
     rgs scan     [LOCATION] [--hash] [--json]
     rgs status   [LOCATION] [--state <dir>] [--json]
     rgs snapshot [LOCATION] [--state <dir>] [--reason <text>] [--json]
+    rgs saves    [LOCATION] [--state <dir>] [--json]
     rgs history  [LOCATION] [--state <dir>] [--json]
     rgs verify   [--state <dir>] [--json]
     rgs restore  --snapshot <id> [LOCATION] [--state <dir>] [--yes] [--json]
@@ -134,34 +135,15 @@ fn print_json<T: Serialize>(v: &T) -> Result<(), String> {
 }
 
 fn locate(args: &Args) -> Result<Pcsx2Adapter, String> {
-    Pcsx2Adapter::locate(&args.opts).map_err(|e| e.to_string())
-}
-
-struct State {
-    db: StateDb,
-    store: Store,
-    dir: PathBuf,
+    rgs_app::locate(&args.opts)
 }
 
 fn open_state(args: &Args) -> Result<State, String> {
-    let dir = match &args.state {
-        Some(d) => d.clone(),
-        None => dirs::data_local_dir().ok_or("cannot determine the local app data folder; use --state")?.join("RetroGameSync"),
-    };
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let store = Store::open(dir.join("store")).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let db = StateDb::open(&dir.join("state.db")).map_err(|e| format!("state database: {e}"))?;
-    Ok(State { db, store, dir })
-}
-
-/// Profile key: the absolute data root path (not canonicalized, so it matches what the user passed).
-fn profile_id(st: &State, adapter: &Pcsx2Adapter) -> Result<i64, String> {
-    let abs = std::path::absolute(&adapter.paths.data_root).unwrap_or_else(|_| adapter.paths.data_root.clone());
-    st.db.profile_id("pcsx2", &abs.to_string_lossy()).map_err(|e| e.to_string())
+    rgs_app::open_state(args.state.clone())
 }
 
 fn unit_label(u: &SaveUnit) -> String {
-    if u.card_id == u.unit_key { u.card_id.clone() } else { format!("{} :: {}", u.card_id, u.unit_key) }
+    rgs_app::unit_label(&u.card_id, &u.unit_key)
 }
 
 // ---------------------------------------------------------------- scan
@@ -286,17 +268,6 @@ enum StatusOut {
     Missing,
 }
 
-fn checksum_only_change(st: &State, unit: &SaveUnit, head_id: i64) -> bool {
-    if unit.kind != UnitKind::RawImage || unit.files.len() != 1 {
-        return false;
-    }
-    let Ok(m) = st.db.manifest(head_id) else { return false };
-    let Some(old) = m.files.first() else { return false };
-    let Ok(old) = st.store.read_verified(&old.sha256) else { return false };
-    let Ok(new) = std::fs::read(unit.root.join(&unit.files[0].rel_path)) else { return false };
-    rgs_pcsx2::format::differs_only_in_checksum(&old, &new)
-}
-
 fn cmd_status(args: &Args) -> CmdResult {
     let adapter = locate(args)?;
     let st = open_state(args)?;
@@ -379,29 +350,6 @@ fn cmd_status(args: &Args) -> CmdResult {
 
 // ---------------------------------------------------------------- snapshot
 
-#[derive(Serialize)]
-pub(crate) struct SnapLine {
-    card_id: String,
-    unit_key: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    outcome: Option<SnapshotOutcome>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    error: Option<String>,
-}
-
-/// Snapshots every discovered unit. Caller must hold the session lock and have checked the gate.
-fn snapshot_all(st: &mut State, pid: i64, report: &rgs_pcsx2::discover::ScanReport, reason: &str) -> Vec<SnapLine> {
-    report
-        .discovery
-        .units
-        .iter()
-        .map(|u| match snapshot_unit(&mut st.db, &st.store, pid, u, reason) {
-            Ok(o) => SnapLine { card_id: u.card_id.clone(), unit_key: u.unit_key.clone(), outcome: Some(o), error: None },
-            Err(e) => SnapLine { card_id: u.card_id.clone(), unit_key: u.unit_key.clone(), outcome: None, error: Some(e.to_string()) },
-        })
-        .collect()
-}
-
 fn print_snap_lines(lines: &[SnapLine], only_changes: bool) {
     for l in lines {
         let label = if l.card_id == l.unit_key { l.card_id.clone() } else { format!("{} :: {}", l.card_id, l.unit_key) };
@@ -412,13 +360,6 @@ fn print_snap_lines(lines: &[SnapLine], only_changes: bool) {
             _ => {}
         }
     }
-}
-
-/// Takes the session lock and checks that PCSX2 is not running.
-fn lock_and_gate(st: &State, pid: i64, purpose: &str) -> Result<SessionLock, String> {
-    let lock = SessionLock::try_acquire(&st.dir, pid, purpose).map_err(|e| e.to_string())?;
-    check_quiescent(&Probe).map_err(|e| format!("{e}; close PCSX2 first (memory cards may be mid-write)"))?;
-    Ok(lock)
 }
 
 fn cmd_snapshot(args: &Args) -> CmdResult {
@@ -515,22 +456,6 @@ fn cmd_verify(args: &Args) -> CmdResult {
 
 // ---------------------------------------------------------------- restore / export / recover
 
-/// PCSX2 services for the restore engine.
-struct Pcsx2Env;
-
-impl RestoreEnv for Pcsx2Env {
-    fn quiescent(&self) -> Result<(), String> {
-        check_quiescent(&Probe)
-    }
-    fn validate(&self, staged: &SaveUnit) -> Vec<rgs_adapter_api::Finding> {
-        rgs_pcsx2::validate::validate_staged(staged)
-    }
-}
-
-fn run_recovery(st: &mut State) -> Result<Vec<RecoveryAction>, String> {
-    recover(&mut st.db, &st.store, &Pcsx2Env).map_err(|e| format!("recovery of interrupted restores failed: {e}"))
-}
-
 fn print_recovery(actions: &[RecoveryAction]) {
     for a in actions {
         println!("Recovered interrupted restore #{}: {}", a.journal_id, a.action);
@@ -558,54 +483,32 @@ fn cmd_restore(args: &Args) -> CmdResult {
     let snapshot_id = args.snapshot.ok_or("restore needs --snapshot <id> (see `rgs history`)")?;
     let adapter = locate(args)?;
     let mut st = open_state(args)?;
-    let pid = profile_id(&st, &adapter)?;
-    let (unit_id, card_id, unit_key) = st.db.snapshot_unit_info(snapshot_id).map_err(|e| e.to_string())?.ok_or(format!("snapshot #{snapshot_id} not found"))?;
-    if !st.db.units(pid).map_err(|e| e.to_string())?.iter().any(|u| u.id == unit_id) {
-        return Err(format!("snapshot #{snapshot_id} belongs to a different PCSX2 data folder"));
-    }
-    let snap = st.db.snapshot(snapshot_id).map_err(|e| e.to_string())?.ok_or("snapshot vanished")?;
-    let kind_s = st.db.units(pid).map_err(|e| e.to_string())?.into_iter().find(|u| u.id == unit_id).map(|u| u.kind).unwrap_or_default();
-    let kind: UnitKind = serde_json::from_value(serde_json::Value::String(kind_s.clone())).map_err(|_| format!("unknown unit kind '{kind_s}'"))?;
-
-    let report = adapter.scan();
-    let mc = &adapter.paths.memcards_dir;
-    let root = match kind {
-        UnitKind::FolderSaveDir | UnitKind::FolderCardMeta => mc.join(&card_id),
-        UnitKind::RawImage | UnitKind::NoEccImage | UnitKind::CrashLeftover => mc.clone(),
-    };
-    let current = report.discovery.units.iter().find(|u| u.card_id == card_id && u.unit_key == unit_key);
-    let label = if card_id == unit_key { card_id.clone() } else { format!("{card_id} :: {unit_key}") };
-
-    let errors: Vec<_> = report.discovery.findings.iter().filter(|f| f.severity == Severity::Error).collect();
-    if !errors.is_empty() {
-        for e in &errors {
-            eprintln!("  {e}");
-        }
-        return Err("blocking findings in this PCSX2 data folder; resolve them before restoring".into());
-    }
-    if matches!(kind, UnitKind::FolderSaveDir) && !root.join("_pcsx2_superblock").is_file() {
-        return Err(format!("folder card {} does not exist here; use `rgs export` instead", root.display()));
-    }
+    let (plan, _) = rgs_app::plan_restore(&st, &adapter, snapshot_id)?;
+    let label = plan.label.clone();
 
     if !args.yes {
+        let snap = &plan.snapshot;
         println!("Plan (nothing changed yet):");
-        println!("  unit     : {label} ({kind_s})");
+        println!("  unit     : {label} ({:?})", plan.kind);
         println!("  restore  : version #{snapshot_id} from {} ({}, {} bytes)", format_utc(snap.created_at), &snap.unit_hash.as_str()[..12], snap.total_size);
-        match current {
-            Some(_) => println!("  current  : will be backed up as a new version first, then replaced as a whole"),
-            None => println!("  current  : not present on disk; the version will be created"),
+        if plan.current_exists {
+            println!("  current  : will be backed up as a new version first, then replaced as a whole");
+        } else {
+            println!("  current  : not present on disk; the version will be created");
+        }
+        if !plan.blockers.is_empty() {
+            println!("\nCannot restore right now:");
+            for b in &plan.blockers {
+                println!("  - {b}");
+            }
+            return Ok(true);
         }
         println!("\nRe-run with --yes to restore. PCSX2 must be closed.");
         return Ok(false);
     }
 
-    let _lock = lock_and_gate(&st, pid, "restore")?;
-    print_recovery(&run_recovery(&mut st)?);
-    let staging = rgs_pcsx2::validate::staging_dir(mc);
-    let req = RestoreRequest { profile_id: pid, snapshot_id, current, root: &root, kind, adapter: "pcsx2", staging_base: &staging };
-    let out = restore(&mut st.db, &st.store, &Pcsx2Env, &req, None).map_err(|e| e.to_string())?;
-    // Remove the empty staging base again so the memcards folder stays as PCSX2 left it.
-    let _ = std::fs::remove_dir(&staging);
+    let (out, recovered) = rgs_app::execute_restore(&mut st, &adapter, snapshot_id)?;
+    print_recovery(&recovered);
     if args.json {
         print_json(&out)?;
         return Ok(false);
@@ -632,15 +535,6 @@ fn cmd_export(args: &Args) -> CmdResult {
 }
 
 // ---------------------------------------------------------------- launch / watch
-
-/// Real PCSX2 process probe (name-based, see `rgs_pcsx2::process`).
-struct Probe;
-
-impl ProcessProbe for Probe {
-    fn running(&self) -> std::io::Result<Vec<String>> {
-        rgs_pcsx2::process::running_pcsx2()
-    }
-}
 
 fn now_utc() -> String {
     format_utc(rgs_core::db::now())
@@ -852,12 +746,64 @@ fn cmd_orphan(args: &Args) -> CmdResult {
     Ok(false)
 }
 
+// ---------------------------------------------------------------- saves
+
+/// Per-card list of saves with titles (the same overview the GUI shows). Reads PCSX2 data only.
+fn cmd_saves(args: &Args) -> CmdResult {
+    let adapter = locate(args)?;
+    let st = open_state(args)?;
+    let ov = rgs_app::overview::overview(&st, &adapter)?;
+    if args.json {
+        print_json(&ov)?;
+        return Ok(false);
+    }
+    print_location(&adapter);
+    let status = |u: &rgs_app::overview::UnitView| match &u.status {
+        Some(UnitStatus::New) => "new".to_string(),
+        Some(UnitStatus::Unchanged) => "backed up".to_string(),
+        Some(UnitStatus::Changed) => "changed since last backup".to_string(),
+        Some(UnitStatus::Unreadable(e)) => format!("unreadable: {e}"),
+        None => "not on disk".to_string(),
+    };
+    for c in &ov.cards {
+        let refs = if c.referenced_by.is_empty() { String::new() } else { format!("  <- {}", c.referenced_by.join(", ")) };
+        println!("\n{} ({:?}{}){refs}", c.card_id, c.kind, if c.formatted { "" } else { ", unformatted" });
+        if let Some(u) = &c.card_unit {
+            println!("  [whole card / metadata: {}, {} version(s)]", status(u), u.versions.len());
+        }
+        if let Some(e) = &c.read_error {
+            println!("  could not read the save list: {e}");
+        }
+        if c.saves.is_empty() && c.formatted && c.read_error.is_none() {
+            println!("  (no saves)");
+        }
+        for s in &c.saves {
+            let title = s.title.as_deref().unwrap_or("(no title)");
+            let serial = s.serial.as_deref().map(|g| format!(" [{g}]")).unwrap_or_default();
+            let modified = s.modified.map(|t| format!("  {}", format_utc(t))).unwrap_or_default();
+            let unit = s.unit.as_ref().map(|u| format!("  - {}, {} version(s)", status(u), u.versions.len())).unwrap_or_default();
+            println!("  {title}{serial}  ({}, {} KiB){modified}{unit}", s.name, s.size.div_ceil(1024));
+        }
+    }
+    for (head, list) in [("Crash leftovers", &ov.leftovers), ("Stored versions of saves no longer on disk", &ov.gone)] {
+        if !list.is_empty() {
+            println!("\n{head}:");
+            for u in list {
+                println!("  {}  - {} version(s)", u.label, u.versions.len());
+            }
+        }
+    }
+    print_findings(&ov.findings);
+    Ok(false)
+}
+
 fn main() -> ExitCode {
     let mut argv = std::env::args().skip(1);
     let cmd = argv.next();
     let run: fn(&Args) -> CmdResult = match cmd.as_deref() {
         Some("scan") => cmd_scan,
         Some("status") => cmd_status,
+        Some("saves") => cmd_saves,
         Some("snapshot") => cmd_snapshot,
         Some("history") => cmd_history,
         Some("verify") => cmd_verify,

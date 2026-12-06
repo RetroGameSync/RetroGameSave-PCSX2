@@ -1,0 +1,16 @@
+[package]
+name = "rgs-app"
+description = "RetroGameSync application services shared by the CLI and the GUI (one write path)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+rgs-adapter-api.workspace = true
+rgs-core.workspace = true
+rgs-pcsx2.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+dirs.workspace = true

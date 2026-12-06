@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RetroGameSync</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="toolbar">
+    <div class="toolbar-title">
+      <h1>RetroGameSync</h1>
+      <p id="data-root" class="subtle" title="PCSX2 data folder"></p>
+    </div>
+    <div class="toolbar-actions">
+      <span id="pcsx2-state" class="state" role="status"></span>
+      <button id="refresh" class="icon-button" type="button" aria-label="Refresh" title="Refresh"></button>
+      <button id="backup" class="button primary" type="button">Back Up Now</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <nav id="sidebar" class="sidebar" aria-label="Memory cards"></nav>
+    <main id="main" class="main" tabindex="-1"></main>
+  </div>
+
+  <div id="sheet-backdrop" class="backdrop" hidden>
+    <div id="sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title"></div>
+  </div>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -33,6 +33,7 @@ sync convenience.* Concretely:
 | `rgs scan` | Find the PCSX2 data folder, memory cards, slots and save units; report problems (read-only) |
 | `rgs status` | Compare every save with its latest backup |
 | `rgs snapshot` | Back up new or changed saves into the local store |
+| `rgs saves` | List the saves on every card with their titles (also inside raw card images) |
 | `rgs history` | List stored versions |
 | `rgs verify` | Re-check every stored version |
 | `rgs restore --snapshot <id>` | Put a stored version back (shows the plan; `--yes` to do it) |
@@ -41,6 +42,11 @@ sync convenience.* Concretely:
 | `rgs watch` | Back up after every PCSX2 session you start yourself (early skeleton) |
 | `rgs orphan --card <name>` | Resolve a crash leftover (`.binx`) that PCSX2 would otherwise overwrite |
 | `rgs recover` | Finish or roll back a restore that was interrupted |
+
+**Desktop app (early):** `retrogamesync` shows cards, saves (text only, no game images), backup status and stored
+versions, backs up on request and restores a version after a confirmation dialog. It uses the same
+checked code path as the CLI (ADR-0004). Start it with the same location options, e.g.
+`retrogamesync --data-root "C:\path\to\PCSX2"`.
 
 Supported PCSX2 card types: raw `.ps2` / `.mcd` / `.mcr`, no-ECC `.bin` / `.mc2`, PS1 cards, and
 folder memory cards (synced per save directory). Validated against PCSX2 2.8.2 on Windows; see
@@ -56,7 +62,8 @@ cargo build --release
 cargo test
 ```
 
-The binary is `target/release/rgs`.
+The binaries are `target/release/rgs` (CLI) and `target/release/retrogamesync` (desktop app, Tauri 2;
+needs the WebView2 runtime on Windows, WebKitGTK on Linux).
 
 ## Usage example
 
@@ -82,7 +89,9 @@ crates/
   rgs-adapter-api/  emulator-independent types and adapter trait
   rgs-core/         hashing, snapshot store, state database, restore, conflicts, session lock
   rgs-pcsx2/        PCSX2 adapter (independent reimplementation, no PCSX2 code)
+  rgs-app/          services shared by CLI and app (the only write path) and the save overview
   rgs-cli/          the `rgs` command
+  rgs-gui/          the `retrogamesync` desktop app (Tauri 2, plain HTML/CSS/JS in ui/)
 docs/               architecture, plan, ADRs, dependency register, test results
 tools/phase0/       PowerShell harness used for runtime validation
 ```

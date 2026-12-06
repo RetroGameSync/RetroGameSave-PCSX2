@@ -1,0 +1,21 @@
+[package]
+name = "rgs-gui"
+description = "RetroGameSync desktop app: view, back up and restore PCSX2 saves (ADR-0004)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "retrogamesync"
+path = "src/main.rs"
+
+[dependencies]
+rgs-app.workspace = true
+rgs-core.workspace = true
+serde.workspace = true
+tauri.workspace = true
+
+[build-dependencies]
+tauri-build.workspace = true

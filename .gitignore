@@ -6,3 +6,4 @@
 *.cso
 /C/RGS-Test/
 bios/
+/crates/rgs-gui/gen/

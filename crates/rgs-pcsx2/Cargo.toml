@@ -11,3 +11,4 @@ repository.workspace = true
 rgs-adapter-api.workspace = true
 serde.workspace = true
 dirs.workspace = true
+encoding_rs.workspace = true

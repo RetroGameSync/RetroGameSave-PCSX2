@@ -66,3 +66,20 @@ PCSX2 exited with code 0 and the post-session backup found 0 changed units, i.e.
 
 [R] Crash recovery for no-ECC cards works end to end: leftover secured → launch blocked →
 converted → PCSX2 accepts the card and the save.
+
+## GUI-1 — save list read from real PCSX2 cards (2026-12-06)
+
+`rgs saves` (same overview the desktop app shows) on Phase 0 profiles written by PCSX2 2.8.2,
+read-only, state in a scratch folder:
+
+| Card | Result |
+|---|---|
+| `run-20261205-213328/…/RgsSlot1.ps2` (raw, 8 MB with ECC) | 1 save: `BESLES-52831syberia2`, title "Syberia2" from `icon.sys`, serial SLES-52831, 188 KiB |
+| `run-20261205-214154/…/RgsSlot1-Folder.ps2` (folder card) | Same save, title from the save folder's `icon.sys` |
+| `run-20261205-214154/…/RgsSlot2.ps2` | Reported as unformatted; no listing attempted |
+| `run-20261205-215819/…/RgsSlot1.bin` (no-ECC) | Formatted, no saves (matches Phase 0) |
+
+[R] The read-only reimplementation of the PS2 card file system (`rgs-pcsx2/src/mcfs.rs`) parses
+PCSX2-written raw cards. [R] The modification timestamp stored on the card is Japan time (UTC+9):
+the card shows 06:56 on 2026-12-06, i.e. 21:56 UTC, two minutes before PCSX2 closed the file
+(file mtime 21:58 UTC). The app converts it to the local time zone.
