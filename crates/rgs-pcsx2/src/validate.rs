@@ -35,9 +35,7 @@ pub fn validate_staged(unit: &SaveUnit) -> Vec<Finding> {
             match (unit.kind, layout) {
                 (_, ImageLayout::Unknown) => out.push(err("pcsx2.staged.size", format!("{size} bytes is not a memory card size"))),
                 (UnitKind::NoEccImage, ImageLayout::Ps2Ecc { .. }) => out.push(err("pcsx2.staged.layout", "no-ECC card with an ECC-sized image".into())),
-                (UnitKind::RawImage, ImageLayout::Ps2NoEcc { .. }) => {
-                    out.push(err("pcsx2.staged.layout", "raw card (.ps2) with a no-ECC-sized image".into()))
-                }
+                (UnitKind::RawImage, ImageLayout::Ps2NoEcc { .. }) => out.push(err("pcsx2.staged.layout", "raw card (.ps2) with a no-ECC-sized image".into())),
                 _ => {}
             }
             let head = fs::read(&p).map(|d| d.into_iter().take(32).collect::<Vec<u8>>()).unwrap_or_default();

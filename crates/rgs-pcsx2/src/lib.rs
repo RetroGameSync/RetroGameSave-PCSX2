@@ -29,10 +29,8 @@ pub struct Pcsx2Adapter {
 
 impl Pcsx2Adapter {
     pub fn locate(opts: &LocateOptions) -> Result<Self, AdapterError> {
-        let (root, source) =
-            resolve_data_root(opts).ok_or_else(|| AdapterError::Config("could not determine the PCSX2 data folder".into()))?;
-        let (paths, base_ini) =
-            resolve_paths(root.clone(), source).map_err(|e| AdapterError::Io { path: root.join("inis").join("PCSX2.ini"), source: e })?;
+        let (root, source) = resolve_data_root(opts).ok_or_else(|| AdapterError::Config("could not determine the PCSX2 data folder".into()))?;
+        let (paths, base_ini) = resolve_paths(root.clone(), source).map_err(|e| AdapterError::Io { path: root.join("inis").join("PCSX2.ini"), source: e })?;
         Ok(Self { paths, base_ini })
     }
 

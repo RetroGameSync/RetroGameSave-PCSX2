@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Checks every push to main and every pull request. Read-only: builds and tests, never publishes.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: Windows - format, tests, lint, license notices
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Formatting
+        run: cargo fmt --all --check
+      - name: Tests (whole workspace, incl. desktop app)
+        run: cargo test --workspace --locked
+      - name: Clippy (report only until the existing warnings are fixed)
+        run: cargo clippy --workspace --all-targets --locked
+      - name: Third-party license notices are up to date
+        shell: pwsh
+        run: |
+          ./tools/third-party-notices.ps1
+          git diff --exit-code -- crates/rgs-gui/licenses
+
+  linux:
+    name: Linux - tests (without desktop app)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      # The desktop app needs WebKitGTK; the Windows job covers it.
+      - name: Tests
+        run: cargo test --workspace --exclude rgs-gui --locked
+
+  msrv:
+    name: Minimum Rust version (1.89, without desktop app)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.89
+      - name: Check
+        run: cargo check --workspace --exclude rgs-gui --all-targets --locked

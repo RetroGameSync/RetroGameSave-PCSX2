@@ -15,15 +15,11 @@ use std::path::{Path, PathBuf};
 /// Usual install location, if it exists.
 pub fn default_exe() -> Option<PathBuf> {
     #[cfg(windows)]
-    let candidates: Vec<PathBuf> = std::env::var_os("ProgramFiles")
-        .map(|p| vec![PathBuf::from(p).join("PCSX2").join("pcsx2-qt.exe")])
-        .unwrap_or_default();
+    let candidates: Vec<PathBuf> = std::env::var_os("ProgramFiles").map(|p| vec![PathBuf::from(p).join("PCSX2").join("pcsx2-qt.exe")]).unwrap_or_default();
     #[cfg(target_os = "macos")]
     let candidates: Vec<PathBuf> = vec![PathBuf::from("/Applications/PCSX2.app/Contents/MacOS/PCSX2")];
     #[cfg(all(unix, not(target_os = "macos")))]
-    let candidates: Vec<PathBuf> = std::env::var_os("PATH")
-        .map(|p| std::env::split_paths(&p).map(|d| d.join("pcsx2-qt")).collect())
-        .unwrap_or_default();
+    let candidates: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).map(|d| d.join("pcsx2-qt")).collect()).unwrap_or_default();
     candidates.into_iter().find(|p| p.is_file())
 }
 
@@ -40,12 +36,7 @@ pub fn launch_args(paths: &Pcsx2Paths, game: Option<&Path>, extra: &[OsString]) 
                     args.push("-datapath".into());
                     args.push(p.as_os_str().to_owned());
                 }
-                _ => {
-                    return Err(format!(
-                        "PCSX2 can only be pointed at a data folder named 'PCSX2' (via -datapath); {} is not",
-                        root.display()
-                    ))
-                }
+                _ => return Err(format!("PCSX2 can only be pointed at a data folder named 'PCSX2' (via -datapath); {} is not", root.display())),
             }
         }
         // PCSX2 finds these on its own; passing -datapath would override portable mode.

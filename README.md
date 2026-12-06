@@ -48,7 +48,10 @@ versions, backs up on request and restores a version after a confirmation dialog
 the matching game (found via PCSX2's own game list, or a file you pick once) in a guarded session:
 back up, run PCSX2, back up again; a "Spiele" page lists all games from PCSX2's game list, also
 those without a save yet. The UI is German. It uses the same
-checked code path as the CLI (ADR-0004). Start it with the same location options, e.g.
+checked code path as the CLI (ADR-0004). On first start it asks which PCSX2 data folder to use and
+changes nothing before you confirm; Settings and About pages, a log file and a German user guide
+([docs/user-guide-de.md](docs/user-guide-de.md)) are part of the Windows beta (ADR-0005). The
+location options of the CLI still work and skip the setup, e.g.
 `retrogamesync --data-root "C:\path\to\PCSX2"`.
 
 Supported PCSX2 card types: raw `.ps2` / `.mcd` / `.mcr`, no-ECC `.bin` / `.mc2`, PS1 cards, and
@@ -66,7 +69,15 @@ cargo test
 ```
 
 The binaries are `target/release/rgs` (CLI) and `target/release/retrogamesync` (desktop app, Tauri 2;
-needs the WebView2 runtime on Windows, WebKitGTK on Linux).
+needs the WebView2 runtime on Windows, WebKitGTK on Linux). The Windows installer is built with
+the Tauri CLI (`cargo install tauri-cli --version "^2" --locked`, then `cargo tauri build` in
+`crates/rgs-gui`); after changing dependencies, regenerate the license notices with
+`tools/third-party-notices.ps1`.
+
+GitHub Actions (prepared, runs once the repository is on GitHub): `ci.yml` checks formatting,
+tests (Windows, Linux), Clippy (report only), the minimum Rust version and the license notices;
+`windows-installer.yml` builds the installer for a `v*` tag or on demand and keeps it as an
+artifact with a SHA-256 checksum. It neither signs nor publishes.
 
 ## Usage example
 
@@ -97,6 +108,7 @@ crates/
   rgs-gui/          the `retrogamesync` desktop app (Tauri 2, plain HTML/CSS/JS in ui/)
 docs/               architecture, plan, ADRs, dependency register, test results
 tools/phase0/       PowerShell harness used for runtime validation
+tools/third-party-notices.ps1  license notices shown in the app
 ```
 
 ## Documentation

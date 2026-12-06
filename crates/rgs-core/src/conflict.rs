@@ -55,10 +55,10 @@ mod tests {
         let cases: &[(Option<&Sha256Hex>, Option<&Sha256Hex>, Option<&Sha256Hex>, SyncDecision)] = &[
             // base, local, remote
             (None, None, None, InSync),
-            (None, Some(&a), None, PushLocal),        // new locally
-            (None, None, Some(&a), PullRemote),       // new remotely
-            (None, Some(&a), Some(&a), InSync),       // same new content on both
-            (None, Some(&a), Some(&b), Conflict),     // created independently on both
+            (None, Some(&a), None, PushLocal),    // new locally
+            (None, None, Some(&a), PullRemote),   // new remotely
+            (None, Some(&a), Some(&a), InSync),   // same new content on both
+            (None, Some(&a), Some(&b), Conflict), // created independently on both
             (Some(&a), Some(&a), Some(&a), InSync),
             (Some(&a), Some(&b), Some(&a), PushLocal),
             (Some(&a), Some(&a), Some(&b), PullRemote),
@@ -66,9 +66,9 @@ mod tests {
             (Some(&a), Some(&b), Some(&c), Conflict), // both changed differently
             (Some(&a), None, Some(&a), LocalDeleted),
             (Some(&a), Some(&a), None, RemoteDeleted),
-            (Some(&a), None, Some(&b), Conflict),     // delete vs modify
-            (Some(&a), Some(&b), None, Conflict),     // modify vs delete
-            (Some(&a), None, None, InSync),           // deleted on both
+            (Some(&a), None, Some(&b), Conflict), // delete vs modify
+            (Some(&a), Some(&b), None, Conflict), // modify vs delete
+            (Some(&a), None, None, InSync),       // deleted on both
         ];
         for (base, local, remote, want) in cases {
             assert_eq!(decide(*base, *local, *remote), *want, "base={base:?} local={local:?} remote={remote:?}");

@@ -11,10 +11,10 @@
 use rgs_adapter_api::{SaveUnit, Severity, UnitKind};
 use rgs_app::{checksum_only_change, lock_and_gate, profile_id, run_recovery, snapshot_all, Pcsx2Env, Probe, SnapLine, State};
 use rgs_core::manifest::UnitManifest;
-use rgs_core::session::ProcessProbe;
-use rgs_core::snapshot::{assess, snapshot_unit, verify_all, SnapshotOutcome, UnitStatus};
 use rgs_core::restore::{export, restore, RecoveryAction, RestoreOutcome, RestoreRequest};
+use rgs_core::session::ProcessProbe;
 use rgs_core::session::{check_quiescent, WatchAction, Watcher};
+use rgs_core::snapshot::{assess, snapshot_unit, verify_all, SnapshotOutcome, UnitStatus};
 use rgs_core::time::format_utc;
 use rgs_pcsx2::config::LocateOptions;
 use rgs_pcsx2::Pcsx2Adapter;
@@ -425,7 +425,15 @@ fn cmd_history(args: &Args) -> CmdResult {
         let hint = u.game_hint.as_deref().map(|g| format!(" [{g}]")).unwrap_or_default();
         println!("\n{label} ({}){hint}", u.kind);
         for s in &u.snapshots {
-            println!("  #{:<5} {}  {}  {:>9} bytes  {} file(s)  {}", s.id, format_utc(s.created_at), &s.unit_hash.as_str()[..12], s.total_size, s.file_count, s.reason);
+            println!(
+                "  #{:<5} {}  {}  {:>9} bytes  {} file(s)  {}",
+                s.id,
+                format_utc(s.created_at),
+                &s.unit_hash.as_str()[..12],
+                s.total_size,
+                s.file_count,
+                s.reason
+            );
         }
     }
     Ok(false)
@@ -662,7 +670,8 @@ fn cmd_orphan(args: &Args) -> CmdResult {
         // 2. Convert from the verified stored copy, not from the live file.
         let m = st.db.manifest(leftover_snap).map_err(|e| e.to_string())?;
         let raw = st.store.read_verified(&m.files[0].sha256).map_err(|e| e.to_string())?;
-        let converted = rgs_pcsx2::format::strip_ecc(&raw).ok_or("the leftover does not have a raw PS2 card size; not converting (use `rgs export` instead)")?;
+        let converted =
+            rgs_pcsx2::format::strip_ecc(&raw).ok_or("the leftover does not have a raw PS2 card size; not converting (use `rgs export` instead)")?;
         let mc = &adapter.paths.memcards_dir;
         let work = rgs_pcsx2::validate::staging_dir(mc).join(format!("convert-{}", std::process::id()));
         std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
@@ -695,7 +704,8 @@ fn cmd_orphan(args: &Args) -> CmdResult {
         // 3. Restore it over the card with the normal engine (pre-backup, staging, verify, swap).
         let current = report.discovery.units.iter().find(|u| u.kind == UnitKind::NoEccImage && u.card_id == card);
         let staging = rgs_pcsx2::validate::staging_dir(mc);
-        let req = RestoreRequest { profile_id: pid, snapshot_id: conv_id, current, root: mc, kind: UnitKind::NoEccImage, adapter: "pcsx2", staging_base: &staging };
+        let req =
+            RestoreRequest { profile_id: pid, snapshot_id: conv_id, current, root: mc, kind: UnitKind::NoEccImage, adapter: "pcsx2", staging_base: &staging };
         let out = restore(&mut st.db, &st.store, &Pcsx2Env, &req, None).map_err(|e| format!("replacing '{card}' failed, leftover kept: {e}"))?;
         let _ = std::fs::remove_dir(&staging);
         match out {
@@ -756,7 +766,14 @@ fn cmd_saves(args: &Args) -> CmdResult {
             let unit = s.unit.as_ref().map(|u| format!("  - {}, {} version(s)", status(u), u.versions.len())).unwrap_or_default();
             println!("  {title}{serial}  ({}, {} KiB){modified}{unit}", s.name, s.size.div_ceil(1024));
             if let Some(g) = &s.game {
-                println!("      game: {} ({})", g.path.display(), match g.source { rgs_app::launch::GameSource::Chosen => "chosen", rgs_app::launch::GameSource::Pcsx2GameList => "PCSX2 game list" });
+                println!(
+                    "      game: {} ({})",
+                    g.path.display(),
+                    match g.source {
+                        rgs_app::launch::GameSource::Chosen => "chosen",
+                        rgs_app::launch::GameSource::Pcsx2GameList => "PCSX2 game list",
+                    }
+                );
             }
         }
     }

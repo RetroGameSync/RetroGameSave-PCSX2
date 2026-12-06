@@ -111,10 +111,7 @@ pub fn load(cache_dir: &Path) -> Result<Option<Vec<GameEntry>>, String> {
 
 /// PS2 disc images for a serial whose file still exists (case-insensitive serial match).
 pub fn find_by_serial<'a>(entries: &'a [GameEntry], serial: &str) -> Vec<&'a GameEntry> {
-    entries
-        .iter()
-        .filter(|e| e.entry_type == TYPE_PS2_DISC && e.serial.eq_ignore_ascii_case(serial) && e.path.is_file())
-        .collect()
+    entries.iter().filter(|e| e.entry_type == TYPE_PS2_DISC && e.serial.eq_ignore_ascii_case(serial) && e.path.is_file()).collect()
 }
 
 #[cfg(test)]
@@ -185,7 +182,9 @@ pub(crate) mod tests {
         std::fs::write(&game, b"x").unwrap();
         let g = game.to_string_lossy().into_owned();
         let missing = dir.join("gone.iso").to_string_lossy().into_owned();
-        let entries = parse(&build(&[(&g, "SLES-52831", "T", 0), (&missing, "SLES-52831", "T", 0), (&g, "SLES-52831", "T", 0), ("x.elf", "SLES-52831", "E", 2)])).unwrap();
+        let entries =
+            parse(&build(&[(&g, "SLES-52831", "T", 0), (&missing, "SLES-52831", "T", 0), (&g, "SLES-52831", "T", 0), ("x.elf", "SLES-52831", "E", 2)]))
+                .unwrap();
         let found = find_by_serial(&entries, "sles-52831");
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].path, game);

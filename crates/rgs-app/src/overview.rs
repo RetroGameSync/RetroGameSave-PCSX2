@@ -103,7 +103,16 @@ fn unit_view(st: &State, pid: i64, u: &SaveUnit) -> UnitView {
         }
         Err(e) => (Some(UnitStatus::Unreadable(e.to_string())), Vec::new(), false, None),
     };
-    UnitView { card_id: u.card_id.clone(), unit_key: u.unit_key.clone(), label: unit_label(&u.card_id, &u.unit_key), kind, status, checksum_only, head, versions }
+    UnitView {
+        card_id: u.card_id.clone(),
+        unit_key: u.unit_key.clone(),
+        label: unit_label(&u.card_id, &u.unit_key),
+        kind,
+        status,
+        checksum_only,
+        head,
+        versions,
+    }
 }
 
 /// PS2 card timestamps are Japan time (UTC+9).
@@ -189,7 +198,15 @@ pub fn overview(st: &State, adapter: &Pcsx2Adapter, explicit_exe: Option<&std::p
             }
         }
         saves.sort_by_key(|s| s.title.as_deref().unwrap_or(&s.name).to_lowercase());
-        cards.push(CardView { card_id: c.card_id.clone(), kind: c.kind, formatted: c.formatted, referenced_by: c.referenced_by.clone(), saves, card_unit, read_error });
+        cards.push(CardView {
+            card_id: c.card_id.clone(),
+            kind: c.kind,
+            formatted: c.formatted,
+            referenced_by: c.referenced_by.clone(),
+            saves,
+            card_unit,
+            read_error,
+        });
     }
 
     let games = GameIndex::load(st, adapter)?;
@@ -213,7 +230,16 @@ pub fn overview(st: &State, adapter: &Pcsx2Adapter, explicit_exe: Option<&std::p
         if versions.is_empty() {
             continue;
         }
-        gone.push(UnitView { label: unit_label(&r.card_id, &r.unit_key), card_id: r.card_id, unit_key: r.unit_key, kind: r.kind, status: None, checksum_only: false, head: None, versions });
+        gone.push(UnitView {
+            label: unit_label(&r.card_id, &r.unit_key),
+            card_id: r.card_id,
+            unit_key: r.unit_key,
+            kind: r.kind,
+            status: None,
+            checksum_only: false,
+            head: None,
+            versions,
+        });
     }
 
     Ok(Overview {

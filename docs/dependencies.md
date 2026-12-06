@@ -467,8 +467,7 @@ appear in the lock file. No package is GPL-incompatible; the only copyleft licen
 | `zlib-rs` | 0.6.9 | Zlib | Yes. Notice required in third-party notices |
 | `zmij` | 1.0.23 | MIT | Yes |
 
-Before the first binary release: generate a third-party notices file (license texts of all
-crates above) and re-run this check; consider `cargo-deny` to enforce an allow-list in CI.
+Third-party notices (ADR-0005): `tools/third-party-notices.ps1` writes the license texts of every crate compiled into the Windows app (248 packages) to `crates/rgs-gui/licenses/THIRD-PARTY-NOTICES.txt`; the app shows it on its `Über` page. Five packages ship no license file (`alloc-no-stdlib`, a `servo/stylo` crate, three `webview2-com` crates); their texts still need to be added by hand before a public release. Consider `cargo-deny` to enforce an allow-list in CI.
 <!-- transitive:end -->
 
 ## Development tools (not redistributed)
@@ -479,7 +478,22 @@ crates above) and re-run this check; consider `cargo-deny` to enforce an allow-l
 | Visual Studio Build Tools 2026 (MSVC linker, Windows SDK) | 18.x | Microsoft proprietary license terms | Windows linker (ADR-0002) | Dev-only, not redistributed. Not required for Linux/macOS builds |
 | Windows PowerShell 5.1 | OS component | Microsoft | Phase 0 harness | Dev/test only |
 | git | system install | GPL-2.0-only | Version control | Tool only, not linked |
+| Tauri CLI (`cargo-tauri`, crate `tauri-cli`) | 2.13.0 | Apache-2.0 OR MIT | Builds the Windows installer (ADR-0005) | Build tool, not shipped. Installed 2026-12-06 with the owner's approval (`cargo install tauri-cli --version "^2" --locked`) |
+| NSIS (downloaded by the Tauri CLI from `tauri-apps/binary-releases`) and `nsis_tauri_utils` plugin | NSIS 3.13, nsis_tauri_utils 0.6.1 | NSIS: zlib/libpng (some parts bzip2, CPL); plugin: Apache-2.0 OR MIT | Installer compiler | The generated installer contains the NSIS runtime stub (zlib/libpng license, compatible). Downloaded by the Tauri CLI (hash-checked) on 2026-12-06 |
 
+## CI services and actions (GitHub Actions, not redistributed)
+
+Workflows in `.github/workflows/` (`ci.yml`, `windows-installer.yml`). They run on GitHub-hosted
+runners once the repository is on GitHub; nothing in the app connects to these services.
+
+| Action | Version (tag) | License | Use | Note |
+|---|---|---|---|---|
+| `actions/checkout` | v4 | MIT | Check out the repository | Pin to a commit SHA before the repository is public |
+| `actions/upload-artifact` | v4 | MIT | Keep the built installer and its checksum | Same |
+| `dtolnay/rust-toolchain` | `stable`, `1.89` | MIT OR Apache-2.0 | Install Rust (MSRV job uses 1.89) | Same |
+
+The installer workflow also installs the Tauri CLI and lets it download NSIS (see Development
+tools). No caching action is used yet; adding one means registering it here first.
 ## Reference material (read, not copied)
 
 | Item | License | Use |

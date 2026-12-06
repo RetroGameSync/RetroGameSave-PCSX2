@@ -93,9 +93,7 @@ pub fn serial_from_save_dir(name: &str) -> Option<String> {
         return None;
     }
     let s = &b[2..12];
-    let ok = s[..4].iter().all(|c| c.is_ascii_uppercase())
-        && s[4] == b'-'
-        && s[5..].iter().all(|c| c.is_ascii_digit());
+    let ok = s[..4].iter().all(|c| c.is_ascii_uppercase()) && s[4] == b'-' && s[5..].iter().all(|c| c.is_ascii_digit());
     ok.then(|| name[2..12].to_string())
 }
 

@@ -10,7 +10,8 @@ const ICONS = {
   chevron: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>',
 };
 
-const state = { ov: null, selected: null, busy: false, loadError: null, session: null };
+// info: app_info (version, setup state, folders). setup: { mode: "first"|"change", candidates, picked, selected, firstBackup }.
+const state = { ov: null, info: null, setup: null, selected: null, busy: false, loadError: null, session: null };
 
 // ------------------------------------------------------------------ helpers
 
@@ -110,6 +111,11 @@ function errText(e) {
   if (s.startsWith("a game session is already running")) return "Es läuft bereits ein Spiel.";
   if (/pcsx2.*running|running.*pcsx2/i.test(s)) return "PCSX2 läuft. Bitte PCSX2 zuerst beenden.";
   if (/another RetroGameSync|lock/i.test(s)) return `Eine andere RetroGameSync-Aktion läuft gerade (${s}).`;
+  if (s === "location_fixed") return "Der PCSX2-Ordner ist beim Start der App fest vorgegeben und kann hier nicht geändert werden.";
+  if (s.startsWith("not_a_pcsx2_folder: ")) return `In ${s.slice(20)} wurde kein PCSX2-Ordner gefunden (keine Einstellungen und keine Speicherkarten).`;
+  if (s === "no_log_yet") return "Es gibt noch keine Protokolldatei.";
+  if (s.startsWith("forbidden_option: ")) return `Die Option ${s.slice(18)} ist nicht erlaubt, weil sie Ordner, Spiel oder Spielstand an RetroGameSync vorbei ändern würde.`;
+  if (s.startsWith("unclosed quote")) return "Bei den PCSX2-Optionen fehlt ein schließendes Anführungszeichen.";
   return s;
 }
 
@@ -117,6 +123,17 @@ function errText(e) {
 
 async function load({ quiet = false } = {}) {
   if (!quiet) renderMain(true);
+  try {
+    state.info = await invoke("app_info");
+  } catch (e) {
+    state.info = null;
+  }
+  if (state.info?.setup_required && !state.setup) state.setup = { mode: "first", firstBackup: true };
+  if (state.setup) {
+    await loadSetup();
+    render();
+    return;
+  }
   try {
     state.ov = await invoke("overview");
     state.session = await invoke("session_state");
@@ -131,14 +148,19 @@ async function load({ quiet = false } = {}) {
 }
 
 function navItems() {
+  if (state.setup) return [];
+  const appItems = state.info ? [
+    { id: "settings", title: "Einstellungen", sub: "Ordner, Sicherungen, Protokoll", section: "App" },
+    { id: "about", title: "Über RetroGameSync", sub: `Version ${state.info.version}`, section: "App" },
+  ] : [];
   const ov = state.ov;
-  if (!ov) return [];
+  if (!ov) return appItems;
   const items = [{ id: "games", title: "Spiele", sub: plural(ov.games.length, "Spiel", "Spiele"), section: "Bibliothek" }];
   items.push(...ov.cards.map((c) => ({ id: `card:${c.card_id}`, title: c.card_id, sub: cardSubtitle(c), section: "Speicherkarten" })));
   if (ov.gone.length) items.push({ id: "gone", title: "Entfernte Spielstände", sub: plural(ov.gone.length, "Spielstand", "Spielstände"), section: "Verlauf" });
   const attention = ov.leftovers.length + ov.open_restores.length + ov.findings.filter((f) => f.severity === "error").length;
   if (attention) items.push({ id: "attention", title: "Bitte prüfen", sub: plural(attention, "Eintrag", "Einträge"), section: "Verlauf" });
-  return items;
+  return items.concat(appItems);
 }
 
 function slotLabel(ref) {
@@ -169,7 +191,7 @@ function renderToolbar() {
   s.className = "state " + ({ closed: "ok", running: "busy", session: "busy", unknown: "bad" }[run] || "");
   s.textContent = { closed: "PCSX2 beendet", running: "PCSX2 läuft", session: "Spiel läuft", unknown: "PCSX2-Status unbekannt" }[run] || "";
   const b = document.getElementById("backup");
-  b.disabled = state.busy || !ov || run !== "closed";
+  b.disabled = state.busy || !ov || Boolean(state.setup) || run !== "closed";
   b.title = run === "running" || run === "session" ? "Bitte PCSX2 zuerst beenden. Speicherkarten könnten gerade beschrieben werden." : "";
 }
 
@@ -194,15 +216,24 @@ function renderSidebar() {
 function renderMain(loading) {
   const main = document.getElementById("main");
   main.replaceChildren();
+  if (state.setup && !loading) {
+    renderSetup(main);
+    return;
+  }
   if (loading && !state.ov) {
     main.append(el("div", { class: "empty" }, el("div", { class: "spinner centered" })));
     return;
   }
+  if (state.selected === "settings") return renderSettings(main);
+  if (state.selected === "about") return renderAbout(main);
   if (state.loadError) {
     main.append(el("div", { class: "empty" },
       el("h2", { text: "PCSX2-Ordner konnte nicht gelesen werden" }),
       el("p", { text: state.loadError }),
-      el("p", {}, el("button", { class: "button spaced", type: "button", onclick: () => load(), text: "Erneut versuchen" }))));
+      el("p", {},
+        el("button", { class: "button spaced", type: "button", onclick: () => load(), text: "Erneut versuchen" }),
+        state.info && !state.info.location_fixed ? " " : null,
+        state.info && !state.info.location_fixed ? el("button", { class: "button spaced", type: "button", onclick: startChangeFolder, text: "Anderen Ordner wählen…" }) : null)));
     return;
   }
   const ov = state.ov;
@@ -457,11 +488,233 @@ function renderAttention(main, ov) {
   }
 }
 
+// ------------------------------------------------------------------ setup, settings, about
+
+const choiceKey = (c) => JSON.stringify(c);
+
+function choiceLabel(c) {
+  return { default: "Standardordner von PCSX2", portable: "Portables PCSX2", folder: "Selbst gewählter Ordner" }[c.mode] || c.mode;
+}
+
+async function loadSetup() {
+  try {
+    state.setup.candidates = await invoke("setup_candidates");
+  } catch (e) {
+    state.setup.candidates = [];
+    state.setup.error = errText(e);
+  }
+  const all = setupOptions();
+  if (!all.some((c) => choiceKey(c.choice) === state.setup.selected)) {
+    const first = all.find((c) => c.exists && (c.has_settings || c.cards > 0));
+    state.setup.selected = first ? choiceKey(first.choice) : null;
+  }
+}
+
+function setupOptions() {
+  const s = state.setup;
+  const list = [...(s.candidates || [])];
+  if (s.picked && !list.some((c) => choiceKey(c.choice) === choiceKey(s.picked.choice))) list.push(s.picked);
+  return list;
+}
+
+const usable = (c) => c.exists && (c.has_settings || c.cards > 0);
+
+function candidateSub(c) {
+  if (!c.exists) return "Nicht vorhanden";
+  if (!usable(c)) return "Kein PCSX2-Ordner (keine Einstellungen, keine Speicherkarten)";
+  return c.cards ? `${plural(c.cards, "Speicherkarte", "Speicherkarten")} gefunden` : "PCSX2-Einstellungen gefunden, noch keine Speicherkarte";
+}
+
+function renderSetup(main) {
+  const s = state.setup;
+  const first = s.mode === "first";
+  main.append(el("div", { class: "page-head" }, el("h2", { text: first ? "Willkommen bei RetroGameSync" : "PCSX2-Ordner ändern" })));
+  main.append(el("p", { class: "subtle page-meta", text: first
+    ? "RetroGameSync sichert die Spielstände deiner PS2-Speicherkarten aus PCSX2 und kann jede gesicherte Version wiederherstellen. Wähle zuerst den PCSX2-Ordner, um den es gehen soll. Bis du bestätigst, wird nichts gesichert oder verändert."
+    : "Gesicherte Versionen bleiben erhalten; sie gehören zum jeweiligen Ordner." }));
+  if (s.error) main.append(el("div", { class: "note error" }, el("span", { text: s.error })));
+  const options = setupOptions();
+  if (!options.some(usable)) {
+    main.append(el("div", { class: "note warning" }, el("span", {
+      text: "Hier wurde noch kein PCSX2-Ordner gefunden. Starte PCSX2 einmal, damit es seinen Ordner anlegt, oder wähle den Ordner selbst aus.",
+    })));
+  }
+  main.append(el("div", { class: "group" },
+    options.map((c) => {
+      const key = choiceKey(c.choice);
+      const on = key === s.selected;
+      return el("button", {
+        class: "row choice", type: "button", "aria-pressed": on ? "true" : "false", disabled: !usable(c),
+        onclick: () => { s.selected = key; render(); },
+      },
+        el("span", { class: "check", "aria-hidden": "true" }),
+        el("div", { class: "row-main" },
+          el("div", { class: "row-title", text: choiceLabel(c.choice) }),
+          el("div", { class: "row-sub", text: c.data_root, title: c.data_root }),
+          el("div", { class: "row-sub", text: candidateSub(c) })));
+    }),
+    el("button", { class: "row", type: "button", onclick: pickFolder },
+      el("div", { class: "row-main" }, el("div", { class: "row-title accent", text: "Anderen Ordner wählen…" })),
+      icon("chevron", "chevron"))));
+  const sel = options.find((c) => choiceKey(c.choice) === s.selected);
+  if (sel && !sel.can_launch) {
+    main.append(el("div", { class: "note warning spaced" }, el("span", {
+      text: "Mit diesem Ordner können Spiele nicht über RetroGameSync gestartet werden, weil PCSX2 nur Ordner mit dem Namen „PCSX2“ übernimmt. Sichern und Wiederherstellen funktionieren.",
+    })));
+  }
+  main.append(el("label", { class: "toggle spaced" },
+    el("input", { type: "checkbox", checked: s.firstBackup, onchange: (e) => { s.firstBackup = e.target.checked; } }),
+    el("span", { text: first ? "Danach gleich eine erste Sicherung anlegen (nur wenn PCSX2 beendet ist)" : "Danach gleich sichern (nur wenn PCSX2 beendet ist)" })));
+  main.append(el("div", { class: "sheet-actions" },
+    first ? null : el("button", { class: "button", type: "button", onclick: () => { state.setup = null; load(); }, text: "Abbrechen" }),
+    el("button", { class: "button primary", type: "button", disabled: !sel || state.busy, onclick: () => confirmSetup(sel), text: "Diesen Ordner verwenden" })));
+}
+
+async function pickFolder() {
+  try {
+    const c = await invoke("pick_data_folder");
+    if (!c) return;
+    if (!usable(c)) {
+      toast(`In ${c.data_root} wurde kein PCSX2-Ordner gefunden. Wähle den Ordner „PCSX2“ (mit den Unterordnern „inis“ und „memcards“).`, 9000);
+      return;
+    }
+    state.setup.picked = c;
+    state.setup.selected = choiceKey(c.choice);
+    render();
+  } catch (e) {
+    toast(`Auswahl fehlgeschlagen: ${errText(e)}`, 9000);
+  }
+}
+
+async function confirmSetup(c) {
+  state.busy = true;
+  render();
+  try {
+    await invoke("set_location", { choice: c.choice });
+  } catch (e) {
+    state.busy = false;
+    toast(errText(e), 9000);
+    render();
+    return;
+  }
+  const backup = state.setup.firstBackup;
+  state.busy = false;
+  state.setup = null;
+  state.selected = null;
+  await load();
+  if (backup && state.ov && pcsx2Running(state.ov) === "closed") await backupNow();
+}
+
+function startChangeFolder() {
+  if (state.session) return toast("Während ein Spiel läuft, kann der Ordner nicht geändert werden.");
+  state.setup = { mode: "change", firstBackup: false, selected: state.info?.choice ? choiceKey(state.info.choice) : null };
+  load();
+}
+
+function settingRow(title, value, sub, button) {
+  return el("div", { class: "row" },
+    el("div", { class: "row-main" },
+      el("div", { class: "row-title", text: title }),
+      value ? el("div", { class: "row-sub", text: value, title: value }) : null,
+      sub ? el("div", { class: "row-sub", text: sub }) : null),
+    button ? el("span", { class: "row-end" }, button) : null);
+}
+
+function renderSettings(main) {
+  const info = state.info;
+  const ov = state.ov;
+  main.append(el("div", { class: "page-head" }, el("h2", { text: "Einstellungen" })));
+  main.append(el("p", { class: "subtle page-meta", text: "RetroGameSync verändert nie die Einstellungen von PCSX2." }));
+  if (!info) return;
+
+  main.append(el("h3", { class: "group-title", text: "PCSX2" }));
+  const folderSub = info.location_fixed ? "Beim Start der App fest vorgegeben" : info.choice ? choiceLabel(info.choice) : "";
+  main.append(el("div", { class: "group" },
+    settingRow("Datenordner", ov ? ov.data_root : "", folderSub,
+      info.location_fixed ? null : el("button", { class: "button plain", type: "button", disabled: Boolean(state.session), onclick: startChangeFolder, text: "Ändern…" })),
+    settingRow("Programm", ov?.pcsx2_exe || "Nicht gefunden", "Wird zum Starten von Spielen verwendet.",
+      el("button", { class: "button plain", type: "button", onclick: async () => { await choosePcsx2(); }, text: "Ändern…" }))));
+
+  main.append(el("h3", { class: "group-title", text: "Spielstart" }));
+  const lo = { ...(info.launch_options || { fullscreen: false, fastboot: false, bigpicture: false, extra: "" }) };
+  const save = async () => {
+    try {
+      await invoke("set_launch_options", { options: lo });
+      info.launch_options = { ...lo };
+      toast("Startoptionen gespeichert. Sie gelten ab dem nächsten „Spielen“.");
+    } catch (e) {
+      lo.extra = info.launch_options?.extra || ""; // keep the last stored, valid extra options
+      toast(errText(e), 9000);
+    }
+  };
+  const toggleRow = (key, title, sub) => el("label", { class: "row clickable" },
+    el("div", { class: "row-main" }, el("div", { class: "row-title", text: title }), el("div", { class: "row-sub", text: sub })),
+    el("input", { type: "checkbox", class: "switch", checked: lo[key], onchange: (e) => { lo[key] = e.target.checked; save(); } }));
+  const extra = el("input", { class: "field mono", type: "text", value: lo.extra, placeholder: "Optionen, durch Leerzeichen getrennt", spellcheck: "false", "aria-label": "Weitere PCSX2-Optionen" });
+  main.append(el("div", { class: "group" },
+    toggleRow("fullscreen", "Im Vollbild starten", "PCSX2-Option -fullscreen"),
+    toggleRow("fastboot", "BIOS-Startbild überspringen", "PCSX2-Option -fastboot"),
+    toggleRow("bigpicture", "Big-Picture-Modus", "Die PCSX2-Oberfläche für Controller (-bigpicture)"),
+    el("div", { class: "row" },
+      el("div", { class: "row-main" }, el("div", { class: "row-title", text: "Weitere PCSX2-Optionen" }), extra),
+      el("span", { class: "row-end" }, el("button", { class: "button plain", type: "button", onclick: () => { lo.extra = extra.value; save(); }, text: "Übernehmen" })))));
+  main.append(el("p", { class: "subtle spaced", text: "Auflösung, Hochskalierung und Grafik stellst du in PCSX2 selbst ein (Einstellungen › Grafik); dafür gibt es keine Startoption. RetroGameSync ändert die Einstellungen von PCSX2 nicht." }));
+
+  main.append(el("h3", { class: "group-title", text: "Sicherungen" }));
+  main.append(el("div", { class: "group" },
+    settingRow("Speicherort", info.state_dir || "", `${fmtSize(info.store_bytes)} belegt · Gesicherte Versionen werden nie automatisch gelöscht.`,
+      el("button", { class: "button plain", type: "button", onclick: () => openLocation("backups"), text: "Im Explorer öffnen" }))));
+
+  main.append(el("h3", { class: "group-title", text: "Hilfe bei Problemen" }));
+  main.append(el("div", { class: "group" },
+    settingRow("Protokolldatei", info.log_file || "", "Enthält Aktionen und Fehlermeldungen mit Ordnernamen, aber keine Spielstände. Bei Problemen kannst du sie mitschicken.",
+      el("button", { class: "button plain", type: "button", onclick: () => openLocation("log"), text: "Öffnen" }))));
+}
+
+function renderAbout(main) {
+  const info = state.info;
+  main.append(el("div", { class: "page-head" }, el("h2", { text: "RetroGameSync" })));
+  main.append(el("p", { class: "subtle page-meta", text: `Version ${info ? info.version : ""} · Testversion · Your games. Your saves. Your cloud.` }));
+  main.append(el("div", { class: "group" },
+    settingRow("Lizenz", "GNU Affero General Public License, Version 3 oder neuer",
+      "RetroGameSync ist freie Software: Du darfst sie nutzen, weitergeben und verändern. Es gibt keinerlei Gewährleistung.",
+      el("button", { class: "button plain", type: "button", onclick: () => showText("Lizenz", "license_text"), text: "Anzeigen" })),
+    settingRow("Quelltext", info?.source_url || "",
+      info?.source_url ? "Hier gibt es den vollständigen Quelltext." : "Den vollständigen Quelltext bekommst du auf Nachfrage von der Person, von der du diese Testversion hast.", null),
+    settingRow("Verwendete Software", "Tauri, SQLite und weitere Open-Source-Bausteine",
+      "Die Lizenzen und Urheberrechtshinweise dieser Bausteine.",
+      el("button", { class: "button plain", type: "button", onclick: () => showText("Lizenzen verwendeter Software", "third_party_notices"), text: "Anzeigen" }))));
+  main.append(el("p", { class: "subtle spaced", text: "PCSX2 ist ein eigenständiges Projekt und gehört nicht zu RetroGameSync. RetroGameSync verändert PCSX2 nicht und enthält weder BIOS-Dateien noch Spiele." }));
+}
+
+async function showText(title, cmd) {
+  let text;
+  try {
+    text = await invoke(cmd);
+  } catch (e) {
+    return toast(errText(e), 9000);
+  }
+  openSheet(() => [
+    el("h2", { id: "sheet-title", text: title }),
+    el("pre", { class: "text-box", text }),
+    el("div", { class: "sheet-actions" }, el("button", { class: "button", type: "button", "data-autofocus": true, onclick: closeSheet, text: "Fertig" })),
+  ], { wide: true });
+}
+
+async function openLocation(what) {
+  try {
+    await invoke("open_location", { what });
+  } catch (e) {
+    toast(errText(e), 9000);
+  }
+}
+
 // ------------------------------------------------------------------ sheets
 
-function openSheet(build) {
+function openSheet(build, { wide = false } = {}) {
   const backdrop = document.getElementById("sheet-backdrop");
   const sheet = document.getElementById("sheet");
+  sheet.classList.toggle("wide", wide);
   sheet.replaceChildren(...build().filter((c) => c !== null && c !== undefined && c !== false));
   backdrop.hidden = false;
   (sheet.querySelector("[data-autofocus]") || sheet.querySelector("button"))?.focus();

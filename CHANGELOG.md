@@ -19,3 +19,9 @@ All notable changes to this project are documented here. The format follows
 - Crash-leftover handling for no-ECC cards (`.binx`/`.mc2x`): automatic backup, launch blocking,
   `rgs orphan --convert/--discard`.
 - Open-source project files (LICENSE, README, CONTRIBUTING, SECURITY, CODE_OF_CONDUCT, AGENTS).
+- Desktop app (Tauri 2, German UI): cards, saves, versions, backup, restore, launcher, games page.
+- Windows beta preparation (ADR-0005): first-run folder setup, Settings and About pages, log file,
+  third-party license notices, German user guide, NSIS installer configuration; PCSX2 start
+  options (full screen, fast boot, Big Picture, extra options with a deny-list).
+- GitHub Actions workflows (CI and Windows installer artifact); `rustfmt.toml` and a one-time
+  formatting pass over the workspace.

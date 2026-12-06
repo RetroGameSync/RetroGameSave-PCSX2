@@ -161,7 +161,11 @@ pub struct Pcsx2Paths {
 fn folder_setting(ini: Option<&Ini>, data_root: &Path, key: &str, default: &str) -> PathBuf {
     let v = ini.and_then(|i| i.get("Folders", key)).filter(|v| !v.is_empty()).unwrap_or(default);
     let p = PathBuf::from(v);
-    if p.is_absolute() { p } else { data_root.join(p) }
+    if p.is_absolute() {
+        p
+    } else {
+        data_root.join(p)
+    }
 }
 
 /// Resolves folders from the base INI (`<data_root>/inis/PCSX2.ini`). Read-only.
@@ -187,10 +191,7 @@ mod tests {
     #[test]
     fn slot_keys_and_defaults_match_pcsx2() {
         let keys: Vec<String> = (0..8).map(slot_key_prefix).collect();
-        assert_eq!(
-            keys,
-            ["Slot1", "Slot2", "Multitap1_Slot2", "Multitap1_Slot3", "Multitap1_Slot4", "Multitap2_Slot2", "Multitap2_Slot3", "Multitap2_Slot4"]
-        );
+        assert_eq!(keys, ["Slot1", "Slot2", "Multitap1_Slot2", "Multitap1_Slot3", "Multitap1_Slot4", "Multitap2_Slot2", "Multitap2_Slot3", "Multitap2_Slot4"]);
         let names: Vec<String> = (0..8).map(default_slot_filename).collect();
         assert_eq!(names[0], "Mcd001.ps2");
         assert_eq!(names[1], "Mcd002.ps2");

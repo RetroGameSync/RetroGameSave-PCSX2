@@ -53,18 +53,20 @@ later saves from native console clients.
 ## Repository layout
 
 ```
-RetroGameSave/
-├── PCSX2/                      # Local PCSX2 clone — READ ONLY reference, never modify
-└── RetroGameSave Connector/    # This project (working directory)
-    └── CLAUDE.md
+Dokumente/
+├── GitHub/
+│   └── RetroGameSave-PCSX2/    # This project (working directory, GitHub repository)
+│       └── CLAUDE.md
+└── RetroGameSave/
+    └── PCSX2/                  # Local PCSX2 clone — READ ONLY reference, never modify
 ```
 
-- The PCSX2 clone lives at `../PCSX2` (added to the session as an extra working directory;
-  start Claude Code with `--add-dir ../PCSX2` if it is missing). It is **not** a git
+- The PCSX2 clone lives at `../../RetroGameSave/PCSX2` (added to the session as an extra working directory;
+  start Claude Code with `--add-dir ../../RetroGameSave/PCSX2` if it is missing). It is **not** a git
   checkout, so there is no commit hash; if a version is needed, derive it from the sources
   or ask the user.
-- Never edit, build, or generate files inside `../PCSX2`. Read and search only.
-- `../PCSX2/AGENTS.md` contains PCSX2's own contributor rules for AI agents; they apply to
+- Never edit, build, or generate files inside `../../RetroGameSave/PCSX2`. Read and search only.
+- `../../RetroGameSave/PCSX2/AGENTS.md` contains PCSX2's own contributor rules for AI agents; they apply to
   contributions to PCSX2, not to this project, but are useful background.
 
 ## Analysis scope
@@ -82,7 +84,7 @@ synchronization conflicts, and determine how a companion app can sync saves reli
 
 ## Key PCSX2 entry points (starting points, verify before citing)
 
-Paths are relative to `../PCSX2`.
+Paths are relative to `../../RetroGameSave/PCSX2`.
 
 | Topic | Location |
 |---|---|
@@ -98,7 +100,7 @@ Paths are relative to `../PCSX2`.
 
 ## Working conventions
 
-- Prefer Grep/Glob/Read over shell commands for exploring `../PCSX2`.
+- Prefer Grep/Glob/Read over shell commands for exploring `../../RetroGameSave/PCSX2`.
 - Distinguish clearly between facts verified in the source and assumptions or inferences.
 - Licensing: PCSX2 code is GPL-3.0-or-later. It can legally be combined with AGPL-3.0 code
   (§13 of both licenses), but project policy is to reimplement formats rather than copy code.

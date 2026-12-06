@@ -179,10 +179,8 @@ impl StateDb {
 
     /// Returns the id of the profile for `(adapter, data_root)`, creating it if needed.
     pub fn profile_id(&self, adapter: &str, data_root: &str) -> Result<i64, DbError> {
-        self.conn.execute(
-            "INSERT INTO profiles (adapter, data_root, created_at) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING",
-            params![adapter, data_root, now()],
-        )?;
+        self.conn
+            .execute("INSERT INTO profiles (adapter, data_root, created_at) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING", params![adapter, data_root, now()])?;
         self.conn.query_row("SELECT id FROM profiles WHERE adapter = ?1 AND data_root = ?2", params![adapter, data_root], |r| r.get(0))
     }
 
@@ -208,10 +206,7 @@ impl StateDb {
     }
 
     pub fn set_setting(&self, key: &str, value: &str) -> Result<(), DbError> {
-        self.conn.execute(
-            "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-            params![key, value],
-        )?;
+        self.conn.execute("INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value", params![key, value])?;
         Ok(())
     }
 
@@ -239,18 +234,14 @@ impl StateDb {
 
     pub fn find_unit(&self, profile_id: i64, card_id: &str, unit_key: &str) -> Result<Option<i64>, DbError> {
         self.conn
-            .query_row(
-                "SELECT id FROM units WHERE profile_id = ?1 AND card_id = ?2 AND unit_key = ?3",
-                params![profile_id, card_id, unit_key],
-                |r| r.get(0),
-            )
+            .query_row("SELECT id FROM units WHERE profile_id = ?1 AND card_id = ?2 AND unit_key = ?3", params![profile_id, card_id, unit_key], |r| r.get(0))
             .optional()
     }
 
     pub fn units(&self, profile_id: i64) -> Result<Vec<UnitRow>, DbError> {
-        let mut st = self.conn.prepare(
-            "SELECT id, card_id, unit_key, kind, game_hint, head_snapshot, last_seen FROM units WHERE profile_id = ?1 ORDER BY card_id, unit_key",
-        )?;
+        let mut st = self
+            .conn
+            .prepare("SELECT id, card_id, unit_key, kind, game_hint, head_snapshot, last_seen FROM units WHERE profile_id = ?1 ORDER BY card_id, unit_key")?;
         let rows = st.query_map(params![profile_id], |r| {
             Ok(UnitRow {
                 id: r.get(0)?,
@@ -290,9 +281,9 @@ impl StateDb {
     }
 
     pub fn snapshots(&self, unit_id: i64) -> Result<Vec<SnapshotRow>, DbError> {
-        let mut st = self.conn.prepare(
-            "SELECT id, unit_id, unit_hash, total_size, file_count, reason, created_at FROM snapshots WHERE unit_id = ?1 ORDER BY id DESC",
-        )?;
+        let mut st = self
+            .conn
+            .prepare("SELECT id, unit_id, unit_hash, total_size, file_count, reason, created_at FROM snapshots WHERE unit_id = ?1 ORDER BY id DESC")?;
         let rows = st.query_map(params![unit_id], Self::snapshot_from_row)?;
         rows.collect()
     }
@@ -340,11 +331,9 @@ impl StateDb {
     /// Unit id and identity of a snapshot.
     pub fn snapshot_unit_info(&self, snapshot_id: i64) -> Result<Option<(i64, String, String)>, DbError> {
         self.conn
-            .query_row(
-                "SELECT u.id, u.card_id, u.unit_key FROM snapshots s JOIN units u ON u.id = s.unit_id WHERE s.id = ?1",
-                params![snapshot_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
+            .query_row("SELECT u.id, u.card_id, u.unit_key FROM snapshots s JOIN units u ON u.id = s.unit_id WHERE s.id = ?1", params![snapshot_id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
             .optional()
     }
 

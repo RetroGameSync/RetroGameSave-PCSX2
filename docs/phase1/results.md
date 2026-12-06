@@ -117,3 +117,36 @@ in the list and is backed up by the post-session backup without user action.
 
 Note (UX): similarly named games sit next to each other in the list; the session banner and the
 end-of-session message name the started game, which made the mix-up visible.
+
+## GUI-4 — first-run setup, settings, about, log (2026-12-06)
+
+App started without location options, with an empty state folder and
+`--default-data-root C:\RGS-Test\gui-test\PCSX2` standing in for PCSX2's standard folder (the
+real data root was not touched).
+
+| Step | Result |
+|---|---|
+| First start | Welcome screen; "Standardordner von PCSX2" = test profile, "2 Speicherkarten gefunden"; toolbar backup disabled; nothing written to the profile |
+| "Diesen Ordner verwenden" with first backup ticked | Choice stored in the state database; overview loaded; "4 neue Versionen gesichert" |
+| Einstellungen | Data folder, PCSX2 program, backup location (8,4 MB), log file shown; "Ändern…" opens the folder choice, "Abbrechen" returns unchanged |
+| Über | Version 0.1.0, AGPL notice, source note, third-party notices (248 crates) shown in a scrollable sheet |
+| Log file | `started`, `PCSX2 data folder set: Default -> C:\RGS-Test\gui-test\PCSX2`, `backup: 4 new version(s), 0 failed` |
+
+Not covered yet: "Anderen Ordner wählen…" through the native folder dialog (logic unit-tested in
+`rgs-app::setup`), the installer itself.
+
+## GUI-5 — start options and Windows installer (2026-12-06)
+
+| Step | Result |
+|---|---|
+| Einstellungen › Spielstart: "Im Vollbild starten" on | Stored; log `PCSX2 start options: ["-fullscreen"]`; passed to PCSX2 on the next "Spielen" (unit-tested in `launch_options_to_args`, not yet run with a game) |
+| Extra option `-datapath C:\x` | Refused: "Die Option -datapath ist nicht erlaubt …"; stored options unchanged |
+| `cargo tauri build` (tauri-cli 2.13.0) | Release build and `target/release/bundle/nsis/RetroGameSync_0.1.0_x64-setup.exe` (3.08 MiB); NSIS 3.13 and nsis_tauri_utils 0.6.1 downloaded and hash-checked by the CLI |
+| Silent install (`/S`) | Exit code 0; per-user install to `%LOCALAPPDATA%\RetroGameSync` (`retrogamesync.exe`, `uninstall.exe`); Start-menu and desktop shortcuts |
+| Installed app with `--state <scratch> --default-data-root <test profile>` | Starts, writes the log, creates its state database (UI loaded). The window could not be inspected by screenshot in this session |
+
+[V] Uninstaller (tauri-bundler 2.11.0 `installer.nsi`): deletes only its own files and removes
+`$INSTDIR` only if empty (lines 565–599); "delete app data" removes `$APPDATA`/`$LOCALAPPDATA\
+org.retrogamesync.desktop` (WebView data, lines 649–662). Backups in
+`%LOCALAPPDATA%\RetroGameSync\store` and `state.db` are therefore kept on uninstall — but they share
+the folder with the program files.

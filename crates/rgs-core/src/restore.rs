@@ -64,8 +64,13 @@ pub struct RestoreRequest<'a> {
 #[serde(rename_all = "snake_case", tag = "outcome")]
 pub enum RestoreOutcome {
     /// The local unit already has exactly this content; nothing was changed.
-    AlreadyCurrent { pre_snapshot: Option<i64> },
-    Restored { journal_id: i64, pre_snapshot: Option<i64> },
+    AlreadyCurrent {
+        pre_snapshot: Option<i64>,
+    },
+    Restored {
+        journal_id: i64,
+        pre_snapshot: Option<i64>,
+    },
 }
 
 /// The single top-level entry all files of a manifest live in.
@@ -167,9 +172,16 @@ fn cleanup_staging(db: &StateDb, store: &Store, staging: &Path, pre_snapshot: Op
     Ok(())
 }
 
-pub fn restore(db: &mut StateDb, store: &Store, env: &dyn RestoreEnv, req: &RestoreRequest<'_>, fault: Option<FaultPoint>) -> Result<RestoreOutcome, CoreError> {
+pub fn restore(
+    db: &mut StateDb,
+    store: &Store,
+    env: &dyn RestoreEnv,
+    req: &RestoreRequest<'_>,
+    fault: Option<FaultPoint>,
+) -> Result<RestoreOutcome, CoreError> {
     gate(env)?;
-    let (unit_id, card_id, unit_key) = db.snapshot_unit_info(req.snapshot_id)?.ok_or_else(|| CoreError::Refused(format!("snapshot {} not found", req.snapshot_id)))?;
+    let (unit_id, card_id, unit_key) =
+        db.snapshot_unit_info(req.snapshot_id)?.ok_or_else(|| CoreError::Refused(format!("snapshot {} not found", req.snapshot_id)))?;
     if let Some(cur) = req.current {
         if cur.card_id != card_id || cur.unit_key != unit_key || cur.root != req.root {
             return Err(CoreError::Refused("current unit does not match the version's unit".into()));
@@ -324,7 +336,17 @@ fn finish(db: &StateDb, store: &Store, journal_id: i64, unit_id: i64, snapshot_i
 }
 
 #[allow(clippy::too_many_arguments)]
-fn rollback(db: &StateDb, store: &Store, journal_id: i64, target: &Path, old_entry: &Path, had_old: bool, staging: &Path, pre: Option<i64>, why: String) -> CoreError {
+fn rollback(
+    db: &StateDb,
+    store: &Store,
+    journal_id: i64,
+    target: &Path,
+    old_entry: &Path,
+    had_old: bool,
+    staging: &Path,
+    pre: Option<i64>,
+    why: String,
+) -> CoreError {
     if had_old && fs::symlink_metadata(target).is_err() && fs::rename(old_entry, target).is_err() {
         let _ = db.journal_set(journal_id, "needs_attention", pre, &format!("{why}; rollback failed, previous data is in {}", old_entry.display()));
         return CoreError::Refused(format!("{why}; ROLLBACK FAILED — previous data kept at {} and in the store", old_entry.display()));
@@ -384,7 +406,12 @@ fn recover_one(db: &StateDb, store: &Store, j: &JournalRow) -> Result<String, Co
                     Ok("completed (swap had finished)".into())
                 }
                 Err(e) => {
-                    db.journal_set(j.id, "needs_attention", None, &format!("target does not match the version: {e}; previous data in {}", old_entry.display()))?;
+                    db.journal_set(
+                        j.id,
+                        "needs_attention",
+                        None,
+                        &format!("target does not match the version: {e}; previous data in {}", old_entry.display()),
+                    )?;
                     Ok("needs attention (target mismatch)".into())
                 }
             }
@@ -641,7 +668,15 @@ mod tests {
         fx.write_save(&v2());
         let card = fx.card();
         let staging = fx.staging();
-        let req = RestoreRequest { profile_id: fx.pid, snapshot_id: s1, current: None, root: &card, kind: UnitKind::FolderSaveDir, adapter: "test", staging_base: &staging };
+        let req = RestoreRequest {
+            profile_id: fx.pid,
+            snapshot_id: s1,
+            current: None,
+            root: &card,
+            kind: UnitKind::FolderSaveDir,
+            adapter: "test",
+            staging_base: &staging,
+        };
         assert!(matches!(restore(&mut fx.db, &fx.store, &FakeEnv::default(), &req, None), Err(CoreError::Refused(_))));
         assert_eq!(sorted(fx.content()), expect(&v2()));
     }
@@ -727,7 +762,13 @@ mod tests {
             // v2 is always recoverable: either on disk or as a stored version.
             let uid = fx.db.find_unit(fx.pid, "Card.ps2", "SAVE").unwrap().unwrap();
             let v2_hash = UnitManifest::from_entries(
-                v2().iter().map(|(p, d)| crate::manifest::FileEntry { rel_path: format!("SAVE/{p}"), size: d.len() as u64, sha256: crate::hash::Sha256Hex::of_bytes(d) }).collect(),
+                v2().iter()
+                    .map(|(p, d)| crate::manifest::FileEntry {
+                        rel_path: format!("SAVE/{p}"),
+                        size: d.len() as u64,
+                        sha256: crate::hash::Sha256Hex::of_bytes(d),
+                    })
+                    .collect(),
             )
             .unit_hash;
             let on_disk = c == expect(&v2());

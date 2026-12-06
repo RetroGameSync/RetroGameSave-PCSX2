@@ -50,12 +50,7 @@ impl UnitManifest {
             if size != f.size {
                 return Err(io::Error::new(
                     io::ErrorKind::Other,
-                    format!(
-                        "{} changed size during hashing ({} -> {} bytes); unit is not stable",
-                        path.display(),
-                        f.size,
-                        size
-                    ),
+                    format!("{} changed size during hashing ({} -> {} bytes); unit is not stable", path.display(), f.size, size),
                 ));
             }
             entries.push(FileEntry { rel_path: f.rel_path.clone(), size, sha256 });

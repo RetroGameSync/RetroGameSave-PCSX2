@@ -7,6 +7,7 @@
 
 pub mod launch;
 pub mod overview;
+pub mod setup;
 
 use rgs_adapter_api::{SaveUnit, Severity, UnitKind};
 use rgs_core::db::{SnapshotRow, StateDb};
@@ -132,7 +133,11 @@ pub fn checksum_only_change(st: &State, unit: &SaveUnit, head_id: i64) -> bool {
 }
 
 pub fn unit_label(card_id: &str, unit_key: &str) -> String {
-    if card_id == unit_key { card_id.to_string() } else { format!("{card_id} :: {unit_key}") }
+    if card_id == unit_key {
+        card_id.to_string()
+    } else {
+        format!("{card_id} :: {unit_key}")
+    }
 }
 
 /// Why a restore cannot run now. `code` is stable (front ends translate it); `message` is English.

@@ -160,8 +160,12 @@ pub fn scan(paths: &Pcsx2Paths, base_ini: Option<&Ini>) -> ScanReport {
                     if name == ".rgs-staging" {
                         if fs::read_dir(&p).map(|mut d| d.next().is_some()).unwrap_or(false) {
                             findings.push(
-                                Finding::new(Severity::Warning, "rgs.interrupted_restore", "an interrupted RetroGameSync restore left data here; run `rgs recover`")
-                                    .at(&p),
+                                Finding::new(
+                                    Severity::Warning,
+                                    "rgs.interrupted_restore",
+                                    "an interrupted RetroGameSync restore left data here; run `rgs recover`",
+                                )
+                                .at(&p),
                             );
                         }
                     } else if p.join(SUPERBLOCK).is_file() {
@@ -299,7 +303,9 @@ fn scan_folder_card(card_id: &str, path: &Path, referenced_by: Vec<String>, repo
         let p = e.path();
         if !p.is_dir() {
             if name != SUPERBLOCK {
-                findings.push(Finding::new(Severity::Info, "pcsx2.root_file_ignored", format!("'{name}' in the card root is ignored by PCSX2 and not synced")).at(&p));
+                findings.push(
+                    Finding::new(Severity::Info, "pcsx2.root_file_ignored", format!("'{name}' in the card root is ignored by PCSX2 and not synced")).at(&p),
+                );
             }
             continue;
         }
@@ -308,11 +314,14 @@ fn scan_folder_card(card_id: &str, path: &Path, referenced_by: Vec<String>, repo
             continue;
         }
         if let Some(prev) = lower_names.insert(name.to_lowercase(), name.clone()) {
-            findings.push(Finding::new(
-                Severity::Warning,
-                "pcsx2.case_collision",
-                format!("save directories '{prev}' and '{name}' differ only by case; they would collide on case-insensitive file systems"),
-            ).at(&p));
+            findings.push(
+                Finding::new(
+                    Severity::Warning,
+                    "pcsx2.case_collision",
+                    format!("save directories '{prev}' and '{name}' differ only by case; they would collide on case-insensitive file systems"),
+                )
+                .at(&p),
+            );
         }
         let mut files = Vec::new();
         if let Err(err) = list_files(&p, &p, &mut files) {
@@ -328,7 +337,10 @@ fn scan_folder_card(card_id: &str, path: &Path, referenced_by: Vec<String>, repo
                 continue;
             }
             if is_invalid_backup(leaf) {
-                findings.push(Finding::new(Severity::Warning, "pcsx2.index_rebuilt", format!("'{rel}' shows PCSX2 had to rebuild an invalid index; check this save")).at(p.join(&rel)));
+                findings.push(
+                    Finding::new(Severity::Warning, "pcsx2.index_rebuilt", format!("'{rel}' shows PCSX2 had to rebuild an invalid index; check this save"))
+                        .at(p.join(&rel)),
+                );
                 continue;
             }
             if rel == "_pcsx2_index" {
@@ -340,7 +352,9 @@ fn scan_folder_card(card_id: &str, path: &Path, referenced_by: Vec<String>, repo
             unit_files.push(UnitFile { rel_path: format!("{name}/{rel}"), size });
         }
         if !has_index && !unit_files.is_empty() {
-            findings.push(Finding::new(Severity::Info, "pcsx2.index_missing", "no _pcsx2_index: file order and PS2 dates come from host metadata (Phase 0 T8b)").at(&p));
+            findings.push(
+                Finding::new(Severity::Info, "pcsx2.index_missing", "no _pcsx2_index: file order and PS2 dates come from host metadata (Phase 0 T8b)").at(&p),
+            );
         }
         report.discovery.units.push(SaveUnit {
             adapter: ADAPTER_ID.into(),
@@ -353,11 +367,14 @@ fn scan_folder_card(card_id: &str, path: &Path, referenced_by: Vec<String>, repo
         });
     }
     if payload_total > FOLDER_CARD_CAPACITY {
-        findings.push(Finding::new(
-            Severity::Warning,
-            "pcsx2.folder_card_over_capacity",
-            format!("save data totals {payload_total} bytes (> ~{FOLDER_CARD_CAPACITY}); PCSX2 may silently hide some saves (\"Memory Card is full\")"),
-        ).at(path));
+        findings.push(
+            Finding::new(
+                Severity::Warning,
+                "pcsx2.folder_card_over_capacity",
+                format!("save data totals {payload_total} bytes (> ~{FOLDER_CARD_CAPACITY}); PCSX2 may silently hide some saves (\"Memory Card is full\")"),
+            )
+            .at(path),
+        );
     }
 }
 
@@ -455,10 +472,7 @@ mod tests {
         assert_eq!(s.unit_key, "BESLES-52831syberia2");
         assert_eq!(s.game_hint.as_deref(), Some("SLES-52831"));
         let files: Vec<&str> = s.files.iter().map(|f| f.rel_path.as_str()).collect();
-        assert_eq!(
-            files,
-            ["BESLES-52831syberia2/_pcsx2_index", "BESLES-52831syberia2/_pcsx2_meta/icon.sys", "BESLES-52831syberia2/icon.sys"]
-        );
+        assert_eq!(files, ["BESLES-52831syberia2/_pcsx2_index", "BESLES-52831syberia2/_pcsx2_meta/icon.sys", "BESLES-52831syberia2/icon.sys"]);
         let c = codes(&r);
         assert!(c.contains(&"pcsx2.tombstone"));
         assert!(c.contains(&"pcsx2.index_rebuilt"));

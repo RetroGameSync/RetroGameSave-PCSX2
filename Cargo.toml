@@ -13,7 +13,7 @@ members = [
 version = "0.1.0"
 edition = "2021"
 license = "AGPL-3.0-or-later"
-repository = "https://github.com/retrogamesync/retrogamesync" # placeholder, not yet created
+repository = "https://github.com/RetroGameSync/RetroGameSave-PCSX2"
 rust-version = "1.89"
 
 [workspace.dependencies]

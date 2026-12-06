@@ -7,10 +7,10 @@
 
 pub mod conflict;
 pub mod db;
-pub mod restore;
-pub mod session;
 pub mod hash;
 pub mod manifest;
+pub mod restore;
+pub mod session;
 pub mod snapshot;
 pub mod store;
 pub mod time;

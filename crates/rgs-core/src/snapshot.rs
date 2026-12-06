@@ -158,7 +158,9 @@ pub fn verify_all(db: &StateDb, store: &Store) -> Result<(usize, usize, Vec<Veri
             };
             match state {
                 ObjectState::Ok => {}
-                ObjectState::Missing => problems.push(VerifyProblem { snapshot_id: id, rel_path: Some(f.rel_path.clone()), problem: format!("blob {} missing", f.sha256) }),
+                ObjectState::Missing => {
+                    problems.push(VerifyProblem { snapshot_id: id, rel_path: Some(f.rel_path.clone()), problem: format!("blob {} missing", f.sha256) })
+                }
                 ObjectState::Corrupt { actual } => problems.push(VerifyProblem {
                     snapshot_id: id,
                     rel_path: Some(f.rel_path.clone()),

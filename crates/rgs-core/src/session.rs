@@ -40,10 +40,7 @@ impl SessionLock {
             Ok(()) => {}
             Err(fs::TryLockError::WouldBlock) => {
                 let holder = fs::read_to_string(&info).unwrap_or_else(|_| "unknown".into());
-                return Err(io::Error::new(
-                    io::ErrorKind::WouldBlock,
-                    format!("another RetroGameSync process is working on this profile ({})", holder.trim()),
-                ));
+                return Err(io::Error::new(io::ErrorKind::WouldBlock, format!("another RetroGameSync process is working on this profile ({})", holder.trim())));
             }
             Err(fs::TryLockError::Error(e)) => return Err(e),
         }

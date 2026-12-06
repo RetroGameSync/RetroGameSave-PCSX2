@@ -100,14 +100,13 @@ impl GameIndex {
     /// Every playable game: one entry per serial (the image `resolve` would use), plus games the
     /// user chose that PCSX2's list does not know. Only existing files; sorted by title.
     pub fn games(&self) -> Vec<GameView> {
-        let mut serials: Vec<String> = self.list.iter().filter(|e| e.entry_type == gamelist::TYPE_PS2_DISC && !e.serial.is_empty()).map(|e| e.serial.to_ascii_uppercase()).collect();
+        let mut serials: Vec<String> =
+            self.list.iter().filter(|e| e.entry_type == gamelist::TYPE_PS2_DISC && !e.serial.is_empty()).map(|e| e.serial.to_ascii_uppercase()).collect();
         serials.extend(self.chosen.keys().cloned());
         serials.sort();
         serials.dedup();
-        let mut out: Vec<GameView> = serials
-            .into_iter()
-            .filter_map(|s| self.resolve(&s).map(|g| GameView { serial: s, title: g.title, path: g.path, source: g.source }))
-            .collect();
+        let mut out: Vec<GameView> =
+            serials.into_iter().filter_map(|s| self.resolve(&s).map(|g| GameView { serial: s, title: g.title, path: g.path, source: g.source })).collect();
         out.sort_by_key(|g| g.title.clone().unwrap_or_else(|| g.path.to_string_lossy().into_owned()).to_lowercase());
         out
     }
@@ -125,6 +124,107 @@ pub fn pcsx2_exe(st: &State, explicit: Option<&Path>) -> Option<PathBuf> {
         }
     }
     rgs_pcsx2::launch::default_exe()
+}
+
+pub const SETTING_LAUNCH_OPTIONS: &str = "pcsx2_launch_options";
+
+/// PCSX2 start options chosen in the app (passed on every launch). Only PCSX2's own command-line
+/// options; RetroGameSync never changes PCSX2's settings files. Resolution and upscaling have no
+/// command-line option in PCSX2 (`pcsx2-qt/QtHost.cpp` `QtHost::ParseCommandLineOptions`) [V].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct LaunchOptions {
+    /// `-fullscreen`
+    pub fullscreen: bool,
+    /// `-fastboot` (skip the BIOS intro)
+    pub fastboot: bool,
+    /// `-bigpicture` (PCSX2's controller-friendly UI)
+    pub bigpicture: bool,
+    /// Further options, separated by spaces; `"…"` groups a value with spaces.
+    pub extra: String,
+}
+
+/// Options that would change which data folder, game, or state PCSX2 uses, or that RetroGameSync
+/// sets itself — not allowed as extra options (they could bypass the guarded session).
+const FORBIDDEN_OPTIONS: &[&str] = &[
+    "--",
+    "-batch",
+    "-portable",
+    "-datapath",
+    "-elf",
+    "-disc",
+    "-state",
+    "-statefile",
+    "-gameargs",
+    "-testconfig",
+    "-setupwizard",
+    "-updatecleanup",
+    "-help",
+    "-version",
+];
+
+/// Splits `extra` like a simple command line: whitespace separates, double quotes group.
+fn split_args(s: &str) -> Result<Vec<String>, String> {
+    let (mut out, mut cur, mut quoted, mut any) = (Vec::new(), String::new(), false, false);
+    for ch in s.chars() {
+        match ch {
+            '"' => {
+                quoted = !quoted;
+                any = true;
+            }
+            c if c.is_whitespace() && !quoted => {
+                if any {
+                    out.push(std::mem::take(&mut cur));
+                    any = false;
+                }
+            }
+            c => {
+                cur.push(c);
+                any = true;
+            }
+        }
+    }
+    if quoted {
+        return Err("unclosed quote in the PCSX2 options".into());
+    }
+    if any {
+        out.push(cur);
+    }
+    Ok(out)
+}
+
+impl LaunchOptions {
+    /// Command-line options for PCSX2, or an error naming a forbidden option.
+    pub fn to_args(&self) -> Result<Vec<OsString>, String> {
+        let mut args: Vec<OsString> = Vec::new();
+        for (on, flag) in [(self.fullscreen, "-fullscreen"), (self.fastboot, "-fastboot"), (self.bigpicture, "-bigpicture")] {
+            if on {
+                args.push(flag.into());
+            }
+        }
+        for a in split_args(&self.extra)? {
+            let lower = a.to_ascii_lowercase();
+            if FORBIDDEN_OPTIONS.contains(&lower.as_str()) {
+                return Err(format!("forbidden_option: {a}"));
+            }
+            args.push(a.into());
+        }
+        Ok(args)
+    }
+
+    pub fn load(st: &State) -> Result<Self, String> {
+        match st.db.setting(SETTING_LAUNCH_OPTIONS).map_err(|e| e.to_string())? {
+            None => Ok(Self::default()),
+            Some(j) => serde_json::from_str(&j).map_err(|e| format!("stored PCSX2 start options are invalid: {e}")),
+        }
+    }
+
+    /// Checks and stores the options.
+    pub fn store(&self, st: &State) -> Result<(), String> {
+        self.to_args()?;
+        let j = serde_json::to_string(self).map_err(|e| e.to_string())?;
+        st.db.set_setting(SETTING_LAUNCH_OPTIONS, &j).map_err(|e| e.to_string())
+    }
 }
 
 /// Progress of a session, for front ends.
@@ -223,6 +323,22 @@ mod tests {
 
     fn entry(path: &Path, serial: &str, title: &str, ty: u8) -> GameEntry {
         GameEntry { path: path.to_path_buf(), serial: serial.into(), title: title.into(), entry_type: ty, crc: 0 }
+    }
+
+    #[test]
+    fn launch_options_to_args() {
+        let o = LaunchOptions { fullscreen: true, fastboot: false, bigpicture: true, extra: r#"-logfile "C:\my logs\p.log"  -turbo"#.into() };
+        let a: Vec<String> = o.to_args().unwrap().into_iter().map(|s| s.into_string().unwrap()).collect();
+        assert_eq!(a, ["-fullscreen", "-bigpicture", "-logfile", r"C:\my logs\p.log", "-turbo"]);
+        assert_eq!(LaunchOptions::default().to_args().unwrap().len(), 0);
+        for bad in ["-datapath C:\\x", "-PORTABLE", "-- game.iso", "-elf x.elf", "-state 1"] {
+            let e = LaunchOptions { extra: bad.into(), ..Default::default() }.to_args().unwrap_err();
+            assert!(e.starts_with("forbidden_option"), "{bad}: {e}");
+        }
+        assert!(LaunchOptions { extra: "\"open".into(), ..Default::default() }.to_args().is_err());
+        // Old/partial JSON still loads (serde default).
+        let o: LaunchOptions = serde_json::from_str(r#"{"fullscreen":true}"#).unwrap();
+        assert!(o.fullscreen && o.extra.is_empty());
     }
 
     #[test]

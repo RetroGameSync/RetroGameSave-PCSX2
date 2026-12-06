@@ -32,10 +32,7 @@ impl Ini {
                 continue;
             }
             if let Some((k, v)) = line.split_once('=') {
-                ini.sections
-                    .entry(current.clone())
-                    .or_default()
-                    .insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+                ini.sections.entry(current.clone()).or_default().insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
             }
         }
         ini
@@ -51,10 +48,7 @@ impl Ini {
     }
 
     pub fn get(&self, section: &str, key: &str) -> Option<&str> {
-        self.sections
-            .get(&section.to_ascii_lowercase())
-            .and_then(|s| s.get(&key.to_ascii_lowercase()))
-            .map(String::as_str)
+        self.sections.get(&section.to_ascii_lowercase()).and_then(|s| s.get(&key.to_ascii_lowercase())).map(String::as_str)
     }
 
     /// Boolean parsing compatible with PCSX2's `StringUtil::FromChars<bool>`
@@ -74,9 +68,7 @@ mod tests {
 
     #[test]
     fn parses_pcsx2_style() {
-        let ini = Ini::parse(
-            "\u{feff}[UI]\nSettingsVersion = 1\n; comment\n[MemoryCards]\nSlot1_Enable = true\nSlot1_Filename = My Card.ps2\n",
-        );
+        let ini = Ini::parse("\u{feff}[UI]\nSettingsVersion = 1\n; comment\n[MemoryCards]\nSlot1_Enable = true\nSlot1_Filename = My Card.ps2\n");
         assert_eq!(ini.get("ui", "settingsversion"), Some("1"));
         assert_eq!(ini.get("MemoryCards", "SLOT1_FILENAME"), Some("My Card.ps2"));
         assert_eq!(ini.get_bool("MemoryCards", "Slot1_Enable"), Some(true));

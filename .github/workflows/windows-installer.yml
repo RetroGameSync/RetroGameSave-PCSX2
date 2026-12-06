@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Builds the Windows beta installer (ADR-0005) for a version tag (v*) or on demand, and keeps it as
+# a workflow artifact with its SHA-256 checksum. It does not publish a release and does not sign:
+# both need decisions by the project owner (where to publish, which certificate).
+name: Windows installer
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  installer:
+    name: Build NSIS installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Tests
+        run: cargo test --workspace --locked
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+      - name: Build installer
+        working-directory: crates/rgs-gui
+        env:
+          CI: "true"
+        run: cargo tauri build
+      - name: Checksum
+        shell: pwsh
+        run: |
+          $dir = "target/release/bundle/nsis"
+          Get-ChildItem $dir -Filter *-setup.exe |
+            ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name } |
+            Set-Content -Encoding ascii "$dir/SHA256SUMS.txt"
+          Get-Content "$dir/SHA256SUMS.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RetroGameSync-windows-installer
+          path: |
+            target/release/bundle/nsis/*-setup.exe
+            target/release/bundle/nsis/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30

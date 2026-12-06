@@ -342,10 +342,8 @@ pub(crate) mod tests {
     #[test]
     fn lists_saves_in_both_layouts() {
         let big: Vec<u8> = (0..3000u32).map(|i| (i % 255) as u8).collect();
-        let saves: &[(&str, &[(&str, &[u8])])] = &[
-            ("BESLES-52831syberia2", &[("icon.sys", b"PS2D-test"), ("save000.sav", &big)]),
-            ("BASLUS-20946", &[("data", b"x")]),
-        ];
+        let saves: &[(&str, &[(&str, &[u8])])] =
+            &[("BESLES-52831syberia2", &[("icon.sys", b"PS2D-test"), ("save000.sav", &big)]), ("BASLUS-20946", &[("data", b"x")])];
         for ecc in [false, true] {
             let img = build_card(saves, ecc);
             let s = list_saves(&img).unwrap();
@@ -371,7 +369,8 @@ pub(crate) mod tests {
         let mut img = build_card(&[("A", &[("f", b"1")])], false);
         let fat = 9 * 1024;
         for i in 0..256 {
-            img[fat + 4 * i..fat + 4 * i + 4].copy_from_slice(&(FAT_IN_USE | 0).to_le_bytes()); // self-loop
+            img[fat + 4 * i..fat + 4 * i + 4].copy_from_slice(&(FAT_IN_USE | 0).to_le_bytes());
+            // self-loop
         }
         assert!(list_saves(&img).is_err());
     }
