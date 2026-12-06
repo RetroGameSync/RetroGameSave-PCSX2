@@ -20,7 +20,7 @@ jobs:
     name: Build NSIS installer
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - name: Tests
         run: cargo test --workspace --locked

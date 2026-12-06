@@ -23,37 +23,39 @@ jobs:
     name: Windows - format, tests, lint, license notices
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - name: Formatting
         run: cargo fmt --all --check
       - name: Tests (whole workspace, incl. desktop app)
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
       - name: Clippy (report only until the existing warnings are fixed)
         run: cargo clippy --workspace --all-targets --locked
       - name: Third-party license notices are up to date
         shell: pwsh
         run: |
           ./tools/third-party-notices.ps1
-          git diff --exit-code -- crates/rgs-gui/licenses
+          git diff --stat -- crates/rgs-gui/licenses
+          git diff --exit-code --unified=1 -- crates/rgs-gui/licenses | Select-Object -First 80
+          if ($LASTEXITCODE -ne 0) { Write-Error "THIRD-PARTY-NOTICES.txt is out of date: run tools/third-party-notices.ps1 and commit the result"; exit 1 }
 
   linux:
     name: Linux - tests (without desktop app)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       # The desktop app needs WebKitGTK; the Windows job covers it.
       - name: Tests
-        run: cargo test --workspace --exclude rgs-gui --locked
+        run: cargo test --workspace --exclude rgs-gui --locked --no-fail-fast
 
   msrv:
     name: Minimum Rust version (1.89, without desktop app)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@1.89
       - name: Check
         run: cargo check --workspace --exclude rgs-gui --all-targets --locked

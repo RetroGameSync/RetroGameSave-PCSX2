@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/branding/retrogamesync-banner.png" alt="RetroGameSync logo" width="720">
+</p>
+
 # RetroGameSync
 
 **Your games. Your saves. Your cloud.**
@@ -9,9 +13,9 @@ official cloud. The official cloud is never required, and the tool makes no hidd
 The first supported emulator is [PCSX2](https://pcsx2.net/). PCSX2 is not modified in any way;
 everything emulator-specific lives behind an adapter.
 
-> **Status: Phase 1, local proof of concept.** Everything runs on one machine. There is no server,
-> no cloud sync and no graphical interface yet. Use it only with test data or with saves you have
-> backed up elsewhere.
+> **Status: Phase 1, local proof of concept, with a Windows beta of the desktop app.** Everything
+> runs on one machine. There is no server and no cloud sync yet. Use it only with test data or with
+> saves you have backed up elsewhere.
 
 ## Safety first
 
@@ -109,6 +113,7 @@ crates/
 docs/               architecture, plan, ADRs, dependency register, test results
 tools/phase0/       PowerShell harness used for runtime validation
 tools/third-party-notices.ps1  license notices shown in the app
+assets/branding/    logo (banner) and app icon sources
 ```
 
 ## Documentation

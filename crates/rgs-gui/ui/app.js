@@ -528,6 +528,7 @@ function candidateSub(c) {
 function renderSetup(main) {
   const s = state.setup;
   const first = s.mode === "first";
+  if (first) main.append(el("img", { class: "brand-icon", src: "assets/app-icon.png", alt: "" }));
   main.append(el("div", { class: "page-head" }, el("h2", { text: first ? "Willkommen bei RetroGameSync" : "PCSX2-Ordner ändern" })));
   main.append(el("p", { class: "subtle page-meta", text: first
     ? "RetroGameSync sichert die Spielstände deiner PS2-Speicherkarten aus PCSX2 und kann jede gesicherte Version wiederherstellen. Wähle zuerst den PCSX2-Ordner, um den es gehen soll. Bis du bestätigst, wird nichts gesichert oder verändert."
@@ -673,6 +674,7 @@ function renderSettings(main) {
 
 function renderAbout(main) {
   const info = state.info;
+  main.append(el("img", { class: "brand-icon", src: "assets/app-icon.png", alt: "" }));
   main.append(el("div", { class: "page-head" }, el("h2", { text: "RetroGameSync" })));
   main.append(el("p", { class: "subtle page-meta", text: `Version ${info ? info.version : ""} · Testversion · Your games. Your saves. Your cloud.` }));
   main.append(el("div", { class: "group" },

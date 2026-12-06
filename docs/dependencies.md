@@ -488,7 +488,7 @@ runners once the repository is on GitHub; nothing in the app connects to these s
 
 | Action | Version (tag) | License | Use | Note |
 |---|---|---|---|---|
-| `actions/checkout` | v4 | MIT | Check out the repository | Pin to a commit SHA before the repository is public |
+| `actions/checkout` | v5 | MIT | Check out the repository | Pin to a commit SHA before the repository is public |
 | `actions/upload-artifact` | v4 | MIT | Keep the built installer and its checksum | Same |
 | `dtolnay/rust-toolchain` | `stable`, `1.89` | MIT OR Apache-2.0 | Install Rust (MSRV job uses 1.89) | Same |
 
@@ -508,6 +508,7 @@ tools). No caching action is used yet; adding one means registering it here firs
 |---|---|---|
 | `LICENSE` (AGPL-3.0 full text) | https://www.gnu.org/licenses/agpl-3.0.txt, fetched 2026-12-05, SHA-256 `0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0` | Verbatim copying permitted by the FSF; unmodified |
 | Contributor Covenant 2.1 | Adopted by reference in `CODE_OF_CONDUCT.md` (not copied) | CC BY 4.0 |
+| Logo and app icon (`assets/branding/retrogamesync-banner.png`, `retrogamesync-icon.png`) | Provided by the project owner, 2026-12-06. App icons in `crates/rgs-gui/icons/` and `ui/assets/app-icon.png` are generated from the icon with `cargo tauri icon` | License not yet stated (open decision for the owner; the AGPL covers the code, a logo is usually licensed separately, e.g. as a trademark) |
 
 ## Test data
 

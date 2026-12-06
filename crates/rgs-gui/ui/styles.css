@@ -232,3 +232,4 @@ button.row:disabled:hover { background: transparent; }
   background: var(--bg); color: var(--text);
 }
 .field:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 35%, transparent); outline-offset: 0; }
+.brand-icon { display: block; width: 72px; height: 72px; margin-bottom: 16px; }

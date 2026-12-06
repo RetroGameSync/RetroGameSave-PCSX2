@@ -46,7 +46,13 @@ $sb = New-Object System.Text.StringBuilder
 [void]$sb.AppendLine("The app also uses Microsoft Edge WebView2, which is part of Windows and not distributed with it.")
 [void]$sb.AppendLine("")
 
-$list = $seen.Keys | Where-Object { -not $members.ContainsKey($_) } | ForEach-Object { $pkgs[$_] } | Sort-Object name, version
+# Ordinal sorting: Sort-Object depends on the culture and .NET version (Windows PowerShell 5.1 and
+# PowerShell 7 order "-" and "_" differently), which would make the output machine-dependent.
+$byKey = @{}
+foreach ($id in $seen.Keys) { if (-not $members.ContainsKey($id)) { $p = $pkgs[$id]; $byKey["$($p.name)`t$($p.version)"] = $p } }
+[string[]]$keys = @($byKey.Keys)
+[Array]::Sort($keys, [StringComparer]::Ordinal)
+$list = foreach ($k in $keys) { $byKey[$k] }
 $missing = 0
 foreach ($p in $list) {
     $dir = Split-Path -Parent $p.manifest_path
@@ -54,7 +60,10 @@ foreach ($p in $list) {
     [void]$sb.AppendLine("$($p.name) $($p.version)  -  License: $($p.license)")
     if ($p.repository) { [void]$sb.AppendLine("Source: $($p.repository)") }
     [void]$sb.AppendLine(("=" * 78))
-    $files = Get-ChildItem -LiteralPath $dir -File | Where-Object { $_.Name -match '^(LICEN[CS]E|COPYING|NOTICE|COPYRIGHT)' } | Sort-Object Name
+    $found = @(Get-ChildItem -LiteralPath $dir -File | Where-Object { $_.Name -match '^(LICEN[CS]E|COPYING|NOTICE|COPYRIGHT)' })
+    [string[]]$names = @($found | ForEach-Object { $_.Name })
+    [Array]::Sort($names, [StringComparer]::Ordinal)
+    $files = foreach ($n in $names) { $found | Where-Object { $_.Name -ceq $n } }
     if (-not $files) {
         $missing++
         [void]$sb.AppendLine("(The package contains no license file; it is distributed under: $($p.license).)")

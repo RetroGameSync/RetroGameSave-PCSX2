@@ -98,7 +98,8 @@ pub struct GameView {
 
 impl GameIndex {
     /// Every playable game: one entry per serial (the image `resolve` would use), plus games the
-    /// user chose that PCSX2's list does not know. Only existing files; sorted by title.
+    /// user chose that PCSX2's list does not know. Only existing files; sorted by title, or by file
+    /// name for games without a title (as the UI shows them; the full path would sort by folder).
     pub fn games(&self) -> Vec<GameView> {
         let mut serials: Vec<String> =
             self.list.iter().filter(|e| e.entry_type == gamelist::TYPE_PS2_DISC && !e.serial.is_empty()).map(|e| e.serial.to_ascii_uppercase()).collect();
@@ -107,7 +108,10 @@ impl GameIndex {
         serials.dedup();
         let mut out: Vec<GameView> =
             serials.into_iter().filter_map(|s| self.resolve(&s).map(|g| GameView { serial: s, title: g.title, path: g.path, source: g.source })).collect();
-        out.sort_by_key(|g| g.title.clone().unwrap_or_else(|| g.path.to_string_lossy().into_owned()).to_lowercase());
+        out.sort_by_key(|g| {
+            let name = g.title.clone().or_else(|| g.path.file_name().map(|n| n.to_string_lossy().into_owned()));
+            (name.unwrap_or_else(|| g.path.to_string_lossy().into_owned()).to_lowercase(), g.serial.clone())
+        });
         out
     }
 }
