@@ -197,3 +197,11 @@ button.row:hover { background: color-mix(in srgb, var(--text) 4%, transparent); 
 .row-end .button { height: 30px; padding: 0 12px; font-size: 13px; }
 .note .spinner { flex-shrink: 0; width: 16px; height: 16px; margin-top: 1px; }
 .note .row-main { align-self: center; }
+.search {
+  width: 100%; height: 40px; margin-bottom: 16px; padding: 0 14px;
+  border: 0; border-radius: 10px;
+  background: var(--bg-grouped); color: var(--text);
+  font: 15px var(--font);
+}
+.search::placeholder { color: var(--text-3); }
+.search:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 35%, transparent); outline-offset: 0; }

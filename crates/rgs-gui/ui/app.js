@@ -133,7 +133,8 @@ async function load({ quiet = false } = {}) {
 function navItems() {
   const ov = state.ov;
   if (!ov) return [];
-  const items = ov.cards.map((c) => ({ id: `card:${c.card_id}`, title: c.card_id, sub: cardSubtitle(c), section: "Speicherkarten" }));
+  const items = [{ id: "games", title: "Spiele", sub: plural(ov.games.length, "Spiel", "Spiele"), section: "Bibliothek" }];
+  items.push(...ov.cards.map((c) => ({ id: `card:${c.card_id}`, title: c.card_id, sub: cardSubtitle(c), section: "Speicherkarten" })));
   if (ov.gone.length) items.push({ id: "gone", title: "Entfernte Spielstände", sub: plural(ov.gone.length, "Spielstand", "Spielstände"), section: "Verlauf" });
   const attention = ov.leftovers.length + ov.open_restores.length + ov.findings.filter((f) => f.severity === "error").length;
   if (attention) items.push({ id: "attention", title: "Bitte prüfen", sub: plural(attention, "Eintrag", "Einträge"), section: "Verlauf" });
@@ -206,7 +207,7 @@ function renderMain(loading) {
   }
   const ov = state.ov;
   if (!ov) return;
-  if (!ov.cards.length && !ov.gone.length) {
+  if (!ov.cards.length && !ov.gone.length && !ov.games.length) {
     main.append(el("div", { class: "empty" },
       el("h2", { text: "Keine Speicherkarten" }),
       el("p", { text: `In ${ov.memcards_dir} wurden keine Speicherkarten gefunden.` })));
@@ -224,9 +225,88 @@ function renderMain(loading) {
   if (ov.open_restores.length) {
     main.append(el("div", { class: "note warning" }, el("span", { text: "Eine Wiederherstellung wurde unterbrochen. Sie wird vor der nächsten Sicherung oder Wiederherstellung automatisch abgeschlossen oder zurückgenommen." })));
   }
-  if (state.selected?.startsWith("card:")) renderCard(main, ov.cards.find((c) => `card:${c.card_id}` === state.selected));
+  if (state.selected === "games") renderGames(main, ov);
+  else if (state.selected?.startsWith("card:")) renderCard(main, ov.cards.find((c) => `card:${c.card_id}` === state.selected));
   else if (state.selected === "gone") renderGone(main, ov.gone);
   else if (state.selected === "attention") renderAttention(main, ov);
+}
+
+/// Saves on all cards whose serial matches, with the card they are on.
+function savesOfGame(ov, serial) {
+  const out = [];
+  for (const c of ov.cards) {
+    for (const s of c.saves) if (s.serial && s.serial.toUpperCase() === serial.toUpperCase()) out.push({ card: c, save: s });
+  }
+  return out;
+}
+
+function renderGames(main, ov) {
+  main.append(el("div", { class: "page-head" }, el("h2", { text: "Spiele" })));
+  const gl = ov.game_list;
+  const meta = gl.state === "loaded" ? `${plural(ov.games.length, "Spiel", "Spiele")} · aus der PCSX2-Spieleliste` : plural(ov.games.length, "Spiel", "Spiele");
+  main.append(el("p", { class: "subtle page-meta", text: meta }));
+  if (gl.state === "missing") {
+    main.append(el("div", { class: "note" }, el("span", { text: "PCSX2 hat in diesem Ordner noch keine Spieleliste. Richte in PCSX2 unter Einstellungen › Spieleliste deinen Spieleordner ein und öffne PCSX2 einmal; danach erscheinen deine Spiele hier." })));
+  } else if (gl.state === "unreadable") {
+    main.append(el("div", { class: "note warning" }, el("span", { text: `Die PCSX2-Spieleliste konnte nicht gelesen werden (${gl.detail}). Spiele lassen sich weiterhin über einen Spielstand auswählen.` })));
+  }
+  if (!ov.games.length) return;
+
+  const search = el("input", { class: "search", type: "search", placeholder: "Suchen", "aria-label": "Spiele durchsuchen", value: state.gameFilter || "" });
+  const list = el("div", { class: "group" });
+  const fill = () => {
+    const q = (state.gameFilter || "").trim().toLowerCase();
+    const games = ov.games.filter((g) => !q || (g.title || "").toLowerCase().includes(q) || g.serial.toLowerCase().includes(q) || basename(g.path).toLowerCase().includes(q));
+    list.replaceChildren(...(games.length ? games.map((g) => gameRow(ov, g)) : [el("div", { class: "row" }, el("span", { class: "row-sub", text: "Kein Spiel gefunden." }))]));
+  };
+  search.addEventListener("input", () => { state.gameFilter = search.value; fill(); });
+  fill();
+  if (ov.games.length > 8) main.append(search);
+  main.append(list);
+}
+
+function gameRow(ov, g) {
+  const title = g.title || basename(g.path);
+  const saves = savesOfGame(ov, g.serial);
+  const savesText = saves.length
+    ? `${plural(saves.length, "Spielstand", "Spielstände")} auf ${[...new Set(saves.map((x) => x.card.card_id))].join(", ")}`
+    : "Noch kein Spielstand";
+  const pseudo = { serial: g.serial, game: { path: g.path, title: g.title, source: g.source, alternatives: 0 } };
+  return el("div", {
+    class: "row clickable", role: "button", tabindex: "0",
+    onclick: (e) => { if (!e.target.closest("button")) openGame(ov, g); },
+    onkeydown: (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) { e.preventDefault(); openGame(ov, g); } },
+  },
+    el("div", { class: "row-main" },
+      el("div", { class: "row-title", text: title, title: g.path }),
+      el("div", { class: "row-sub", text: `${g.serial} · ${savesText}` })),
+    el("span", { class: "row-end" }, playButton(pseudo), icon("chevron", "chevron")));
+}
+
+function openGame(ov, g) {
+  const title = g.title || basename(g.path);
+  const saves = savesOfGame(ov, g.serial);
+  const pseudo = { serial: g.serial, game: { path: g.path, title: g.title, source: g.source, alternatives: 0 } };
+  const canPlay = !state.session && pcsx2Running(ov) === "closed" && ov.pcsx2_exe;
+  openSheet(() => [
+    el("h2", { id: "sheet-title", text: title }),
+    el("p", { class: "subtle", text: `${g.serial} · ${basename(g.path)}` }),
+    el("h3", { class: "group-title", text: "Spielstände" }),
+    el("div", { class: "group" }, saves.length
+      ? saves.map(({ card, save }) => el("button", {
+          class: "row", type: "button",
+          onclick: () => { closeSheet(); state.selected = `card:${card.card_id}`; render(); },
+        },
+          el("div", { class: "row-main" },
+            el("div", { class: "row-title", text: save.title || save.name }),
+            el("div", { class: "row-sub", text: [card.card_id, save.modified != null ? fmtTime(save.modified) : null].filter(Boolean).join(" · ") })),
+          el("span", { class: "row-end" }, save.unit ? statusEl(save.unit) : null, icon("chevron", "chevron"))))
+      : el("div", { class: "row" }, el("span", { class: "row-sub", text: "Noch kein Spielstand. Nach dem ersten Speichern im Spiel erscheint er hier und wird gesichert." }))),
+    ...gameSection(pseudo),
+    el("div", { class: "sheet-actions" },
+      el("button", { class: "button", type: "button", "data-autofocus": true, onclick: closeSheet, text: "Fertig" }),
+      el("button", { class: "button primary", type: "button", disabled: !canPlay, onclick: () => { closeSheet(); play(g.serial); }, text: "Spielen" })),
+  ]);
 }
 
 function renderCard(main, card) {

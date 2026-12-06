@@ -46,7 +46,8 @@ sync convenience.* Concretely:
 **Desktop app (early):** `retrogamesync` shows cards, saves (text only, no game images), backup status and stored
 versions, backs up on request and restores a version after a confirmation dialog. "Spielen" starts
 the matching game (found via PCSX2's own game list, or a file you pick once) in a guarded session:
-back up, run PCSX2, back up again. The UI is German. It uses the same
+back up, run PCSX2, back up again; a "Spiele" page lists all games from PCSX2's game list, also
+those without a save yet. The UI is German. It uses the same
 checked code path as the CLI (ADR-0004). Start it with the same location options, e.g.
 `retrogamesync --data-root "C:\path\to\PCSX2"`.
 

@@ -87,6 +87,32 @@ impl GameIndex {
     }
 }
 
+/// One playable game for the games page.
+#[derive(Debug, Clone, Serialize)]
+pub struct GameView {
+    pub serial: String,
+    pub title: Option<String>,
+    pub path: PathBuf,
+    pub source: GameSource,
+}
+
+impl GameIndex {
+    /// Every playable game: one entry per serial (the image `resolve` would use), plus games the
+    /// user chose that PCSX2's list does not know. Only existing files; sorted by title.
+    pub fn games(&self) -> Vec<GameView> {
+        let mut serials: Vec<String> = self.list.iter().filter(|e| e.entry_type == gamelist::TYPE_PS2_DISC && !e.serial.is_empty()).map(|e| e.serial.to_ascii_uppercase()).collect();
+        serials.extend(self.chosen.keys().cloned());
+        serials.sort();
+        serials.dedup();
+        let mut out: Vec<GameView> = serials
+            .into_iter()
+            .filter_map(|s| self.resolve(&s).map(|g| GameView { serial: s, title: g.title, path: g.path, source: g.source }))
+            .collect();
+        out.sort_by_key(|g| g.title.clone().unwrap_or_else(|| g.path.to_string_lossy().into_owned()).to_lowercase());
+        out
+    }
+}
+
 /// PCSX2 program: explicit choice (argument), then the stored setting, then the usual location.
 pub fn pcsx2_exe(st: &State, explicit: Option<&Path>) -> Option<PathBuf> {
     if let Some(p) = explicit {
@@ -189,4 +215,43 @@ pub fn run_session(
     let changed = after.iter().filter(|l| matches!(l.outcome, Some(SnapshotOutcome::Created { .. }))).count();
     let after_failed = after.iter().any(|l| l.error.is_some()) || report.discovery.has_blocking_findings();
     Ok(SessionReport { recovered, before, exit_code, after, changed, after_skipped: false, after_failed })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(path: &Path, serial: &str, title: &str, ty: u8) -> GameEntry {
+        GameEntry { path: path.to_path_buf(), serial: serial.into(), title: title.into(), entry_type: ty, crc: 0 }
+    }
+
+    #[test]
+    fn games_one_per_serial_chosen_wins_missing_files_skipped() {
+        let dir = std::env::temp_dir().join(format!("rgs-games-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = |n: &str| {
+            let p = dir.join(n);
+            std::fs::write(&p, b"x").unwrap();
+            p
+        };
+        let (a1, a2, b, mine) = (f("a1.chd"), f("a2.chd"), f("b.iso"), f("mine.iso"));
+        let list = vec![
+            entry(&a1, "SLES-1", "Alpha", 0),
+            entry(&a2, "sles-1", "Alpha", 0),
+            entry(&b, "SLUS-2", "Beta", 0),
+            entry(&dir.join("gone.iso"), "SLUS-3", "Gone", 0),
+            entry(&dir.join("x.elf"), "", "Homebrew", 2),
+        ];
+        let mut chosen = HashMap::new();
+        chosen.insert("SLUS-2".to_string(), mine.clone());
+        chosen.insert("SCES-4".to_string(), f("only-chosen.iso"));
+        chosen.insert("SCES-5".to_string(), dir.join("chosen-but-deleted.iso"));
+        let idx = GameIndex { chosen, list, status: GameListStatus::Loaded(5) };
+        let g = idx.games();
+        let got: Vec<_> = g.iter().map(|g| (g.serial.as_str(), g.path.file_name().unwrap().to_string_lossy().into_owned())).collect();
+        assert_eq!(got, vec![("SLES-1", "a1.chd".into()), ("SLUS-2", "mine.iso".into()), ("SCES-4", "only-chosen.iso".into())]);
+        assert!(matches!(g[1].source, GameSource::Chosen));
+        assert_eq!(idx.resolve("sles-1").unwrap().alternatives, 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

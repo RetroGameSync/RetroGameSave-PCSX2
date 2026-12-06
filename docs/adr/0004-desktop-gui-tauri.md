@@ -47,3 +47,10 @@ restore them. This is a deliberate, limited extension of the brief, not the full
   The app starts the game; the user loads the save in the game.
 - New dependency `tauri-plugin-dialog` (native file dialog); it raises the app's minimum Rust to
   1.92 through `rfd`. The CLI and core crates keep 1.89.
+
+## Amendment 2 (2026-12-06): games page
+
+A "Spiele" page lists every PS2 game from PCSX2's game list (one image per serial, existing files
+only) plus games the user chose, with the saves found for each serial on all cards. Games can be
+started without a save. The backend only starts games it resolves itself from a serial; the UI
+never passes a file path to start.

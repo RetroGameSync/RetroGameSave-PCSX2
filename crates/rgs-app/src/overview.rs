@@ -5,7 +5,7 @@
 //! Nothing here writes to PCSX2 data. The state database is touched only to record units as seen
 //! (same as `rgs status`).
 
-use crate::launch::{pcsx2_exe, GameIndex, GameListStatus, GameRef};
+use crate::launch::{pcsx2_exe, GameIndex, GameListStatus, GameRef, GameView};
 use crate::{checksum_only_change, profile_id, unit_label, Probe, State};
 use rgs_adapter_api::{Finding, SaveUnit, UnitKind};
 use rgs_core::db::{JournalRow, SnapshotRow};
@@ -84,6 +84,8 @@ pub struct Overview {
     pub game_list: GameListStatus,
     /// PCSX2 program used by the launcher, if found.
     pub pcsx2_exe: Option<PathBuf>,
+    /// Playable games (PCSX2 game list and the user's own choices), for the games page.
+    pub games: Vec<GameView>,
 }
 
 fn newest_first(mut v: Vec<SnapshotRow>) -> Vec<SnapshotRow> {
@@ -224,6 +226,7 @@ pub fn overview(st: &State, adapter: &Pcsx2Adapter, explicit_exe: Option<&std::p
         gone,
         findings: report.discovery.findings.clone(),
         open_restores: st.db.journal_open().map_err(|e| e.to_string())?,
+        games: games.games(),
         game_list: games.status,
         pcsx2_exe: pcsx2_exe(st, explicit_exe),
     })

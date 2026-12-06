@@ -99,3 +99,21 @@ card copied from Phase 0), `[GameList] Paths = D:\RetroGames\PlayStation 2`.
 
 [R] The launcher finds the game image through PCSX2's own game list (CHD included) and runs the
 same guarded session as `rgs launch` from the GUI.
+
+## GUI-3 — games page: start a game without a save, first save appears (2026-12-06)
+
+Same test profile as GUI-2. The games page lists the 18 PS2 discs from PCSX2's game list;
+"Syberia" (SLES-51393) had no save on any card.
+
+| Step | Result |
+|---|---|
+| Two user sessions meant for Syberia | PCSX2 log: `isoFile open ok: …\Syberia II.chd` both times — the adjacent "Syberia II" row was clicked. First: nothing changed ("An den Spielständen hat sich nichts geändert"). Second: PCSX2 saved to slot 1, app created version #6 (`after session`) of `BESLES-52831syberia2` |
+| Cross-check: "Spielen" in the "Syberia" row | PCSX2 log: `isoFile open ok: …\Syberia.chd`, `Serial: SLES-51393`, `FolderMcd: Indexing slot 0 with filter "SLES-51393"` — row → serial → image mapping correct |
+| User created a save in Syberia, quit PCSX2 | New save `BESLES-51393syberia1` (title "Syberia") on `RgsSlot1-Folder.ps2`, resolved to `Syberia.chd`; version #7 (`after session`) created automatically |
+| `rgs verify` | 7 snapshots, 16 blobs, all OK |
+
+[R] A game without any save can be started from the games page; the first save it writes appears
+in the list and is backed up by the post-session backup without user action.
+
+Note (UX): similarly named games sit next to each other in the list; the session banner and the
+end-of-session message name the started game, which made the mix-up visible.
