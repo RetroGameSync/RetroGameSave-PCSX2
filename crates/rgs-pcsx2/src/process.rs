@@ -16,7 +16,13 @@ fn is_pcsx2_name(name: &str) -> bool {
 /// Names of running PCSX2 processes.
 pub fn running_pcsx2() -> io::Result<Vec<String>> {
     #[cfg(windows)]
-    let out = Command::new("tasklist").args(["/FO", "CSV", "/NH"]).output()?;
+    let out = {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW: without it, a windowed program (the desktop app) gets a console
+        // window flashing up for every check.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        Command::new("tasklist").args(["/FO", "CSV", "/NH"]).creation_flags(CREATE_NO_WINDOW).output()?
+    };
     #[cfg(not(windows))]
     let out = Command::new("ps").args(["-A", "-o", "comm="]).output()?;
     if !out.status.success() {

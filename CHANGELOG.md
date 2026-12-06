@@ -26,3 +26,8 @@ All notable changes to this project are documented here. The format follows
 - About page links to the public source repository.
 - GitHub Actions workflows (CI, Windows installer artifact, draft release for `v*` tags); `rustfmt.toml` and a one-time
   formatting pass over the workspace.
+
+### Fixed
+
+- Desktop app on Windows: no console window flashes up when the app checks whether PCSX2 is
+  running (found in `v0.1.0-beta.1`).
