@@ -192,3 +192,8 @@ button.row:hover { background: color-mix(in srgb, var(--text) 4%, transparent); 
 }
 .centered { margin: 0 auto; }
 .spaced { margin-top: 16px; }
+.row.clickable { cursor: pointer; }
+.row.clickable:hover { background: color-mix(in srgb, var(--text) 4%, transparent); }
+.row-end .button { height: 30px; padding: 0 12px; font-size: 13px; }
+.note .spinner { flex-shrink: 0; width: 16px; height: 16px; margin-top: 1px; }
+.note .row-main { align-self: center; }

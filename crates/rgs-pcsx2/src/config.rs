@@ -154,6 +154,8 @@ pub struct Pcsx2Paths {
     pub ini_found: bool,
     pub memcards_dir: PathBuf,
     pub gamesettings_dir: PathBuf,
+    /// `[Folders] Cache` (default `cache`), holds `gamelist.cache` (`Pcsx2Config.cpp:2341`) [V].
+    pub cache_dir: PathBuf,
 }
 
 fn folder_setting(ini: Option<&Ini>, data_root: &Path, key: &str, default: &str) -> PathBuf {
@@ -169,6 +171,7 @@ pub fn resolve_paths(data_root: PathBuf, source: DataRootSource) -> std::io::Res
     let paths = Pcsx2Paths {
         memcards_dir: folder_setting(ini.as_ref(), &data_root, "MemoryCards", "memcards"),
         gamesettings_dir: folder_setting(ini.as_ref(), &data_root, "GameSettings", "gamesettings"),
+        cache_dir: folder_setting(ini.as_ref(), &data_root, "Cache", "cache"),
         ini_found: ini.is_some(),
         ini_path,
         data_root,

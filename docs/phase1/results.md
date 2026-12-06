@@ -83,3 +83,19 @@ read-only, state in a scratch folder:
 PCSX2-written raw cards. [R] The modification timestamp stored on the card is Japan time (UTC+9):
 the card shows 06:56 on 2026-12-06, i.e. 21:56 UTC, two minutes before PCSX2 closed the file
 (file mtime 21:58 UTC). The app converts it to the local time zone.
+
+## GUI-2 — launcher from the desktop app (2026-12-06)
+
+Test profile `C:\RGS-Test\gui-test` (slot 1: folder card with the Syberia II save, slot 2: raw
+card copied from Phase 0), `[GameList] Paths = D:\RetroGames\PlayStation 2`.
+
+| Step | Result |
+|---|---|
+| PCSX2 2.8.2 started once without a game, closed via its window | Wrote `cache/gamelist.cache`: signature `0x45434C47`, version 34 |
+| `rgs saves` | [R] Cache parsed, 18 entries; both saves resolved to `Syberia II.chd` via serial SLES-52831 (source: PCSX2 game list) |
+| App: "Spielen" on the folder-card save | Pre-launch backup (nothing new), PCSX2 started with `-datapath … -batch -- …\Syberia II.chd`; progress banner shown |
+| User loaded the save in the game, then quit PCSX2 | App: "Syberia II beendet. 1 Spielstand wurde neu gesichert." New version #5 (`after session`) of `BESLES-52831syberia2` |
+| `rgs verify` | 5 snapshots, 10 blobs, all OK |
+
+[R] The launcher finds the game image through PCSX2's own game list (CHD included) and runs the
+same guarded session as `rgs launch` from the GUI.

@@ -4,7 +4,8 @@ description = "RetroGameSync desktop app: view, back up and restore PCSX2 saves 
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-rust-version.workspace = true
+# rfd 0.18 (via tauri-plugin-dialog) needs Rust 1.92; the CLI and core crates keep 1.89.
+rust-version = "1.92"
 repository.workspace = true
 
 [[bin]]
@@ -16,6 +17,7 @@ rgs-app.workspace = true
 rgs-core.workspace = true
 serde.workspace = true
 tauri.workspace = true
+tauri-plugin-dialog.workspace = true
 
 [build-dependencies]
 tauri-build.workspace = true

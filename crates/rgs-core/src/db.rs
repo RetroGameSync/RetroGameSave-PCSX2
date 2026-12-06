@@ -6,6 +6,8 @@
 //! - `units`: every save unit ever seen, with its current head snapshot
 //! - `snapshots`: immutable versions of a unit (manifest JSON; blobs live in the [`Store`](crate::store::Store))
 //! - `events`: append-only audit log
+//! - `restores`: restore journal (v2)
+//! - `game_files`, `settings`: launcher choices made by the user (v3); pointers only
 //!
 //! Rows in `snapshots` are never deleted or updated in Phase 1.
 
@@ -19,7 +21,22 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use rusqlite::Error as DbError;
 
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
+
+/// v3: game image chosen by the user for a serial (launcher; a pointer only, never a copy).
+const SCHEMA_V3: &str = "
+CREATE TABLE game_files (
+    profile_id  INTEGER NOT NULL REFERENCES profiles(id),
+    serial      TEXT NOT NULL,   -- upper case, e.g. SLES-52831
+    path        TEXT NOT NULL,
+    updated_at  INTEGER NOT NULL,
+    PRIMARY KEY (profile_id, serial)
+);
+CREATE TABLE settings (
+    key    TEXT PRIMARY KEY,   -- e.g. pcsx2_exe
+    value  TEXT NOT NULL
+);
+";
 
 /// v2: restore journal (plan §4.4 "atomic file operations", crash recovery).
 const SCHEMA_V2: &str = "
@@ -154,6 +171,9 @@ impl StateDb {
         if version < 2 {
             conn.execute_batch(&format!("BEGIN; {SCHEMA_V2} PRAGMA user_version = 2; COMMIT;"))?;
         }
+        if version < 3 {
+            conn.execute_batch(&format!("BEGIN; {SCHEMA_V3} PRAGMA user_version = 3; COMMIT;"))?;
+        }
         Ok(StateDb { conn })
     }
 
@@ -164,6 +184,40 @@ impl StateDb {
             params![adapter, data_root, now()],
         )?;
         self.conn.query_row("SELECT id FROM profiles WHERE adapter = ?1 AND data_root = ?2", params![adapter, data_root], |r| r.get(0))
+    }
+
+    /// Remembers the game image the user chose for `serial` in this profile.
+    pub fn set_game_file(&self, profile_id: i64, serial: &str, path: &str) -> Result<(), DbError> {
+        self.conn.execute(
+            "INSERT INTO game_files (profile_id, serial, path, updated_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (profile_id, serial) DO UPDATE SET path = excluded.path, updated_at = excluded.updated_at",
+            params![profile_id, serial.to_ascii_uppercase(), path, now()],
+        )?;
+        Ok(())
+    }
+
+    /// User-chosen game images of a profile: `(serial, path)`.
+    pub fn game_files(&self, profile_id: i64) -> Result<Vec<(String, String)>, DbError> {
+        let mut st = self.conn.prepare("SELECT serial, path FROM game_files WHERE profile_id = ?1 ORDER BY serial")?;
+        let rows = st.query_map(params![profile_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect()
+    }
+
+    pub fn setting(&self, key: &str) -> Result<Option<String>, DbError> {
+        self.conn.query_row("SELECT value FROM settings WHERE key = ?1", params![key], |r| r.get(0)).optional()
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<(), DbError> {
+        self.conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    pub fn clear_game_file(&self, profile_id: i64, serial: &str) -> Result<(), DbError> {
+        self.conn.execute("DELETE FROM game_files WHERE profile_id = ?1 AND serial = ?2", params![profile_id, serial.to_ascii_uppercase()])?;
+        Ok(())
     }
 
     /// Records that `unit` was seen now and returns its id.
@@ -381,5 +435,47 @@ impl StateDb {
     pub fn log_event(&self, kind: &str, unit_id: Option<i64>, detail: &str) -> Result<(), DbError> {
         self.conn.execute("INSERT INTO events (ts, kind, unit_id, detail) VALUES (?1, ?2, ?3, ?4)", params![now(), kind, unit_id, detail])?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn game_files_upsert_and_clear() {
+        let db = StateDb::open_in_memory().unwrap();
+        let p = db.profile_id("pcsx2", "C:/x").unwrap();
+        let q = db.profile_id("pcsx2", "C:/y").unwrap();
+        db.set_game_file(p, "sles-52831", "D:/a.chd").unwrap();
+        db.set_game_file(p, "SLES-52831", "D:/b.chd").unwrap();
+        db.set_game_file(q, "SLES-52831", "D:/other.chd").unwrap();
+        assert_eq!(db.game_files(p).unwrap(), vec![("SLES-52831".to_string(), "D:/b.chd".to_string())]);
+        db.clear_game_file(p, "sles-52831").unwrap();
+        assert!(db.game_files(p).unwrap().is_empty());
+        assert_eq!(db.game_files(q).unwrap().len(), 1);
+        assert_eq!(db.setting("pcsx2_exe").unwrap(), None);
+        db.set_setting("pcsx2_exe", "C:/a.exe").unwrap();
+        db.set_setting("pcsx2_exe", "C:/b.exe").unwrap();
+        assert_eq!(db.setting("pcsx2_exe").unwrap().as_deref(), Some("C:/b.exe"));
+    }
+
+    #[test]
+    fn v2_database_upgrades_in_place() {
+        let dir = std::env::temp_dir().join(format!("rgs-db-v2-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.db");
+        {
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch(&format!("BEGIN; {SCHEMA_V1} PRAGMA user_version = 1; COMMIT; BEGIN; {SCHEMA_V2} PRAGMA user_version = 2; COMMIT;")).unwrap();
+            c.execute("INSERT INTO profiles (adapter, data_root, created_at) VALUES ('pcsx2', 'C:/x', 1)", []).unwrap();
+        }
+        let db = StateDb::open(&path).unwrap();
+        let v: i64 = db.conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+        assert_eq!(v, 3);
+        assert_eq!(db.profile_id("pcsx2", "C:/x").unwrap(), 1);
+        db.set_game_file(1, "SLES-1", "D:/g.iso").unwrap();
+        drop(db);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

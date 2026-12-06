@@ -73,6 +73,7 @@ mod tests {
             ini_found: true,
             memcards_dir: r.join("memcards"),
             gamesettings_dir: r.join("gamesettings"),
+            cache_dir: r.join("cache"),
             data_root: r,
             source,
         }

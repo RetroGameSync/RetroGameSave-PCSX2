@@ -44,7 +44,9 @@ sync convenience.* Concretely:
 | `rgs recover` | Finish or roll back a restore that was interrupted |
 
 **Desktop app (early):** `retrogamesync` shows cards, saves (text only, no game images), backup status and stored
-versions, backs up on request and restores a version after a confirmation dialog. It uses the same
+versions, backs up on request and restores a version after a confirmation dialog. "Spielen" starts
+the matching game (found via PCSX2's own game list, or a file you pick once) in a guarded session:
+back up, run PCSX2, back up again. The UI is German. It uses the same
 checked code path as the CLI (ADR-0004). Start it with the same location options, e.g.
 `retrogamesync --data-root "C:\path\to\PCSX2"`.
 
@@ -54,7 +56,7 @@ folder memory cards (synced per save directory). Validated against PCSX2 2.8.2 o
 
 ## Building
 
-Requires Rust 1.89 or newer. On Windows, the MSVC toolchain (Visual Studio Build Tools with the
+Requires Rust 1.89 or newer (the desktop app: 1.92). On Windows, the MSVC toolchain (Visual Studio Build Tools with the
 C++ workload) is needed because SQLite is compiled from source.
 
 ```

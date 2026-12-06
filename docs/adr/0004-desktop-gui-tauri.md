@@ -31,3 +31,19 @@ restore them. This is a deliberate, limited extension of the brief, not the full
   `docs/dependencies.md`.
 - Windows needs the WebView2 runtime (part of Windows 11).
 - Per-save restore for raw cards needs writing the PS2 card file system and is out of scope.
+
+## Amendment 1 (2026-12-06): German UI and launcher
+
+- The app UI is German (the owner's language); the CLI and documentation stay English. Stable
+  codes (e.g. restore blockers) let the UI translate engine messages.
+- **Launcher:** a save's serial is mapped to a disc image through PCSX2's own game list cache
+  (`<cache>/gamelist.cache`, read-only reimplementation of the format, `GameList.cpp`
+  `LoadEntriesFromCache`; unknown cache versions are refused, not guessed). If PCSX2 has no entry,
+  the user picks the file once; only the path is stored (state DB schema v3, `game_files`). The
+  PCSX2 program can be picked the same way (`settings`).
+- "Spielen" runs the existing guarded session (backup → PCSX2 `-batch` → wait → backup) in a
+  background thread; the session holds the lock, so backup/restore cannot run meanwhile.
+- A save cannot be loaded into a game from outside: PS2 games read saves through their own menus.
+  The app starts the game; the user loads the save in the game.
+- New dependency `tauri-plugin-dialog` (native file dialog); it raises the app's minimum Rust to
+  1.92 through `rfd`. The CLI and core crates keep 1.89.

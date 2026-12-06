@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// RetroGameSync desktop UI. Plain DOM, no framework. All data is inserted with textContent;
+// RetroGameSync desktop UI (German). Plain DOM, no framework. All data is inserted with textContent;
 // innerHTML is used only for the static icon strings below.
 "use strict";
 
@@ -10,7 +10,7 @@ const ICONS = {
   chevron: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>',
 };
 
-const state = { ov: null, selected: null, busy: false, loadError: null };
+const state = { ov: null, selected: null, busy: false, loadError: null, session: null };
 
 // ------------------------------------------------------------------ helpers
 
@@ -34,27 +34,40 @@ function icon(name, cls) {
   return s;
 }
 
-const dateFmt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+const dateFmt = new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeStyle: "short" });
+const numFmt = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 1 });
 const fmtTime = (unix) => (unix == null ? "" : dateFmt.format(new Date(unix * 1000)));
 function fmtSize(bytes) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.ceil(bytes / 1024)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return `${numFmt.format(bytes / 1024 / 1024)} MB`;
 }
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const versions = (n) => plural(n, "Version", "Versionen");
 
 function cardKindLabel(kind) {
-  return { folder: "Folder card", raw: "Memory card file", no_ecc: "Memory card file (no ECC)" }[kind] || kind;
+  return { folder: "Ordnerkarte", raw: "Kartendatei", no_ecc: "Kartendatei (ohne ECC)" }[kind] || kind;
+}
+
+/// Stored "reason" texts are written in English by the engine; show the known ones in German.
+function reasonText(r) {
+  if (r === "manual" || r === "manual (app)") return "manuell gesichert";
+  if (r.startsWith("pre-restore")) return "vor einer Wiederherstellung";
+  if (r === "before launch") return "vor dem Spielstart";
+  if (r.startsWith("launch") || r.startsWith("after")) return "nach dem Spielen";
+  if (r.startsWith("crash leftover")) return "Absturzrest";
+  if (r.startsWith("converted")) return "aus Absturzrest umgewandelt";
+  return r;
 }
 
 function statusOf(unit) {
   if (!unit) return null;
-  if (!unit.status) return { cls: "gone", text: "Not on disk" };
+  if (!unit.status) return { cls: "gone", text: "Nicht mehr vorhanden" };
   switch (unit.status.status) {
-    case "new": return { cls: "new", text: "Not backed up" };
-    case "unchanged": return { cls: "unchanged", text: "Backed up" };
-    case "changed": return { cls: "changed", text: unit.checksum_only ? "Changed (checksum only)" : "Changed since backup" };
-    default: return { cls: "unreadable", text: "Unreadable" };
+    case "new": return { cls: "new", text: "Nicht gesichert" };
+    case "unchanged": return { cls: "unchanged", text: "Gesichert" };
+    case "changed": return { cls: "changed", text: unit.checksum_only ? "Geändert (nur Prüfsumme)" : "Seit Sicherung geändert" };
+    default: return { cls: "unreadable", text: "Nicht lesbar" };
   }
 }
 
@@ -69,6 +82,16 @@ function pcsx2Running(ov) {
   return ov.pcsx2_running.Ok.length > 0 ? "running" : "closed";
 }
 
+function blockerText(b) {
+  switch (b.code) {
+    case "pcsx2_running": return "PCSX2 läuft. Bitte PCSX2 zuerst beenden.";
+    case "folder_card_missing": return "Die Ordnerkarte dieses Spielstands gibt es hier nicht mehr.";
+    case "crash_leftover": return "Absturzreste werden nie direkt zurückgespielt (Befehlszeile: rgs orphan).";
+    case "blocking_finding": return `Im PCSX2-Ordner gibt es ein Problem, das zuerst gelöst werden muss: ${b.message}`;
+    default: return b.message;
+  }
+}
+
 function toast(text, ms = 4500) {
   const t = document.getElementById("toast");
   t.textContent = text;
@@ -77,8 +100,17 @@ function toast(text, ms = 4500) {
   toast.timer = setTimeout(() => (t.hidden = true), ms);
 }
 
+const basename = (p) => p.split(/[\\/]/).pop();
+
 function errText(e) {
-  return typeof e === "string" ? e : (e && e.message) || String(e);
+  const s = typeof e === "string" ? e : (e && e.message) || String(e);
+  if (s.startsWith("not starting PCSX2: ")) return `PCSX2 wurde nicht gestartet, damit nichts verloren geht: ${s.slice(20)}`;
+  if (s.startsWith("no game image known")) return "Für diesen Spielstand ist kein Spiel bekannt. Bitte die Spieldatei auswählen.";
+  if (s === "PCSX2 not found") return "PCSX2 wurde nicht gefunden. Bitte das PCSX2-Programm auswählen.";
+  if (s.startsWith("a game session is already running")) return "Es läuft bereits ein Spiel.";
+  if (/pcsx2.*running|running.*pcsx2/i.test(s)) return "PCSX2 läuft. Bitte PCSX2 zuerst beenden.";
+  if (/another RetroGameSync|lock/i.test(s)) return `Eine andere RetroGameSync-Aktion läuft gerade (${s}).`;
+  return s;
 }
 
 // ------------------------------------------------------------------ data
@@ -87,6 +119,7 @@ async function load({ quiet = false } = {}) {
   if (!quiet) renderMain(true);
   try {
     state.ov = await invoke("overview");
+    state.session = await invoke("session_state");
     state.loadError = null;
   } catch (e) {
     state.ov = null;
@@ -100,18 +133,22 @@ async function load({ quiet = false } = {}) {
 function navItems() {
   const ov = state.ov;
   if (!ov) return [];
-  const items = ov.cards.map((c) => ({ id: `card:${c.card_id}`, title: c.card_id, sub: cardSubtitle(c), section: "Memory Cards" }));
-  if (ov.gone.length) items.push({ id: "gone", title: "Removed Saves", sub: plural(ov.gone.length, "save", "saves"), section: "History" });
+  const items = ov.cards.map((c) => ({ id: `card:${c.card_id}`, title: c.card_id, sub: cardSubtitle(c), section: "Speicherkarten" }));
+  if (ov.gone.length) items.push({ id: "gone", title: "Entfernte Spielstände", sub: plural(ov.gone.length, "Spielstand", "Spielstände"), section: "Verlauf" });
   const attention = ov.leftovers.length + ov.open_restores.length + ov.findings.filter((f) => f.severity === "error").length;
-  if (attention) items.push({ id: "attention", title: "Needs Attention", sub: plural(attention, "item", "items"), section: "History" });
+  if (attention) items.push({ id: "attention", title: "Bitte prüfen", sub: plural(attention, "Eintrag", "Einträge"), section: "Verlauf" });
   return items;
 }
 
+function slotLabel(ref) {
+  return ref.replace(/ \(.*\)$/, "");
+}
+
 function cardSubtitle(c) {
-  const parts = [c.kind === "folder" ? "Folder" : "File"];
-  if (!c.formatted) parts.push("unformatted");
-  else parts.push(plural(c.saves.length, "save", "saves"));
-  if (c.referenced_by.length) parts.push(c.referenced_by.map((r) => r.replace(/ \(.*\)$/, "")).join(", "));
+  const parts = [c.kind === "folder" ? "Ordner" : "Datei"];
+  if (!c.formatted) parts.push("nicht formatiert");
+  else parts.push(plural(c.saves.length, "Spielstand", "Spielstände"));
+  if (c.referenced_by.length) parts.push(c.referenced_by.map(slotLabel).join(", "));
   return parts.join(" · ");
 }
 
@@ -127,12 +164,12 @@ function renderToolbar() {
   const ov = state.ov;
   document.getElementById("data-root").textContent = ov ? ov.data_root : "";
   const s = document.getElementById("pcsx2-state");
-  const run = pcsx2Running(ov);
-  s.className = "state " + ({ closed: "ok", running: "busy", unknown: "bad" }[run] || "");
-  s.textContent = { closed: "PCSX2 closed", running: "PCSX2 running", unknown: "PCSX2 state unknown" }[run] || "";
+  const run = state.session ? "session" : pcsx2Running(ov);
+  s.className = "state " + ({ closed: "ok", running: "busy", session: "busy", unknown: "bad" }[run] || "");
+  s.textContent = { closed: "PCSX2 beendet", running: "PCSX2 läuft", session: "Spiel läuft", unknown: "PCSX2-Status unbekannt" }[run] || "";
   const b = document.getElementById("backup");
   b.disabled = state.busy || !ov || run !== "closed";
-  b.title = run === "running" ? "Close PCSX2 first. Memory cards may be in the middle of a write." : "";
+  b.title = run === "running" || run === "session" ? "Bitte PCSX2 zuerst beenden. Speicherkarten könnten gerade beschrieben werden." : "";
 }
 
 function renderSidebar() {
@@ -162,24 +199,30 @@ function renderMain(loading) {
   }
   if (state.loadError) {
     main.append(el("div", { class: "empty" },
-      el("h2", { text: "Could Not Read the PCSX2 Folder" }),
+      el("h2", { text: "PCSX2-Ordner konnte nicht gelesen werden" }),
       el("p", { text: state.loadError }),
-      el("p", {}, el("button", { class: "button spaced", type: "button", onclick: () => load(), text: "Try Again" }))));
+      el("p", {}, el("button", { class: "button spaced", type: "button", onclick: () => load(), text: "Erneut versuchen" }))));
     return;
   }
   const ov = state.ov;
   if (!ov) return;
   if (!ov.cards.length && !ov.gone.length) {
     main.append(el("div", { class: "empty" },
-      el("h2", { text: "No Memory Cards" }),
-      el("p", { text: `No memory cards were found in ${ov.memcards_dir}.` })));
+      el("h2", { text: "Keine Speicherkarten" }),
+      el("p", { text: `In ${ov.memcards_dir} wurden keine Speicherkarten gefunden.` })));
     return;
+  }
+  if (state.session) main.append(sessionBanner(state.session));
+  if (!ov.pcsx2_exe) {
+    main.append(el("div", { class: "note" },
+      el("span", { class: "row-main", text: "PCSX2 wurde nicht gefunden. Zum Spielen bitte das PCSX2-Programm auswählen." }),
+      el("button", { class: "button plain", type: "button", onclick: choosePcsx2, text: "PCSX2 auswählen…" })));
   }
   for (const f of ov.findings.filter((f) => f.severity === "error")) {
     main.append(el("div", { class: "note error" }, el("span", { text: f.message })));
   }
   if (ov.open_restores.length) {
-    main.append(el("div", { class: "note warning" }, el("span", { text: "A restore was interrupted. It is completed or rolled back automatically before the next backup or restore." })));
+    main.append(el("div", { class: "note warning" }, el("span", { text: "Eine Wiederherstellung wurde unterbrochen. Sie wird vor der nächsten Sicherung oder Wiederherstellung automatisch abgeschlossen oder zurückgenommen." })));
   }
   if (state.selected?.startsWith("card:")) renderCard(main, ov.cards.find((c) => `card:${c.card_id}` === state.selected));
   else if (state.selected === "gone") renderGone(main, ov.gone);
@@ -190,76 +233,145 @@ function renderCard(main, card) {
   if (!card) return;
   main.append(el("div", { class: "page-head" }, el("h2", { text: card.card_id })));
   const meta = [cardKindLabel(card.kind)];
-  if (card.referenced_by.length) meta.push(`In ${card.referenced_by.join(", ")}`);
+  if (card.referenced_by.length) meta.push(`In ${card.referenced_by.map(slotLabel).join(", ")}`);
   main.append(el("p", { class: "subtle page-meta", text: meta.join(" · ") }));
 
   if (!card.formatted) {
-    main.append(el("div", { class: "empty" }, el("h2", { text: "Not Formatted" }), el("p", { text: "PCSX2 formats a card the first time a game or the BIOS uses it." })));
+    main.append(el("div", { class: "empty" }, el("h2", { text: "Nicht formatiert" }), el("p", { text: "PCSX2 formatiert eine Karte, sobald ein Spiel oder das BIOS sie zum ersten Mal benutzt." })));
     return;
   }
 
   const isImage = card.kind !== "folder";
   if (isImage && card.card_unit) {
     main.append(el("div", { class: "note" }, el("span", {
-      text: "This card is a single file. It is backed up and restored as a whole: restoring a version brings back every save on it as it was at that time.",
+      text: "Diese Karte ist eine einzelne Datei. Sie wird als Ganzes gesichert und wiederhergestellt: Eine ältere Version bringt alle Spielstände darauf in den damaligen Zustand zurück.",
     })));
-    main.append(el("div", { class: "group" }, unitRow("Card Versions", card.card_unit, `${card.card_id}`)));
+    main.append(el("div", { class: "group" }, unitRow("Versionen der Karte", card.card_unit, `${card.card_id}`)));
   }
   if (card.read_error) {
-    main.append(el("div", { class: "note error" }, el("span", { text: `The save list could not be read: ${card.read_error}` })));
+    main.append(el("div", { class: "note error" }, el("span", { text: `Die Spielstände konnten nicht gelesen werden: ${card.read_error}` })));
   }
 
-  main.append(el("h3", { class: "group-title", text: "Saves" }));
+  main.append(el("h3", { class: "group-title", text: "Spielstände" }));
   if (!card.saves.length) {
-    main.append(el("div", { class: "group" }, el("div", { class: "row" }, el("span", { class: "row-sub", text: "No saves on this card." }))));
+    main.append(el("div", { class: "group" }, el("div", { class: "row" }, el("span", { class: "row-sub", text: "Keine Spielstände auf dieser Karte." }))));
   } else {
     main.append(el("div", { class: "group" }, card.saves.map((s) => saveRow(s, isImage))));
   }
 
   if (!isImage && card.card_unit) {
-    main.append(el("h3", { class: "group-title", text: "Card Data" }));
-    main.append(el("div", { class: "group" }, unitRow("Card format data", card.card_unit, `${card.card_id} (card format data)`)));
+    main.append(el("h3", { class: "group-title", text: "Kartendaten" }));
+    main.append(el("div", { class: "group" }, unitRow("Formatdaten der Karte", card.card_unit, `${card.card_id} (Formatdaten)`)));
   }
 }
 
 function saveRow(s, isImage) {
   const title = s.title || s.name;
   const sub = [s.serial, fmtSize(s.size), s.modified != null ? fmtTime(s.modified) : null].filter(Boolean).join(" · ");
-  const body = [
-    el("div", { class: "row-main" }, el("div", { class: "row-title", text: title, title: s.name }), el("div", { class: "row-sub", text: sub })),
+  const gameLine = s.serial ? (s.game ? `Spiel: ${s.game.title || basename(s.game.path)}` : "Kein Spiel zugeordnet") : null;
+  const body = el("div", { class: "row-main" },
+    el("div", { class: "row-title", text: title, title: s.name }),
+    el("div", { class: "row-sub", text: sub }),
+    gameLine ? el("div", { class: "row-sub", text: gameLine, title: s.game ? s.game.path : "" }) : null);
+  const hasVersions = !isImage && s.unit;
+  const end = el("span", { class: "row-end" },
+    hasVersions ? statusEl(s.unit) : null,
+    hasVersions ? versions(s.unit.versions.length) : null,
+    playButton(s),
+    icon("chevron", "chevron"));
+  const open = () => (hasVersions ? openVersions(s.unit, title, s) : openGameSheet(s, title));
+  return el("div", {
+    class: "row clickable", role: "button", tabindex: "0",
+    onclick: (e) => { if (!e.target.closest("button")) open(); },
+    onkeydown: (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) { e.preventDefault(); open(); } },
+  }, body, end);
+}
+
+/// "Spielen" for a known game, "Spiel wählen…" otherwise; disabled while PCSX2 or a session runs.
+function playButton(s) {
+  if (!s.serial) return null;
+  if (state.session) {
+    const mine = state.session.serial.toUpperCase() === s.serial.toUpperCase();
+    return el("button", { class: "button", type: "button", disabled: true, text: mine ? "Läuft…" : "Spielen" });
+  }
+  if (!s.game) return el("button", { class: "button plain", type: "button", onclick: () => chooseGame(s.serial), text: "Spiel wählen…" });
+  const run = pcsx2Running(state.ov);
+  const blocked = run !== "closed" ? "Bitte PCSX2 zuerst beenden." : !state.ov.pcsx2_exe ? "PCSX2 wurde nicht gefunden." : "";
+  return el("button", {
+    class: "button", type: "button", disabled: Boolean(blocked) || state.busy,
+    title: blocked || `${s.game.path}\nVorher und nachher wird automatisch gesichert.`,
+    onclick: () => play(s.serial), text: "Spielen",
+  });
+}
+
+function gameSection(s) {
+  if (!s || !s.serial) return [];
+  const g = s.game;
+  const src = g ? (g.source === "chosen" ? "selbst ausgewählt" : "aus der PCSX2-Spieleliste") : null;
+  const extra = g && g.alternatives ? ` · ${g.alternatives} weitere Kopie(n) in der Spieleliste` : "";
+  return [
+    el("h3", { class: "group-title", text: "Spiel" }),
+    el("div", { class: "group" }, el("div", { class: "row" },
+      el("div", { class: "row-main" },
+        el("div", { class: "row-title", text: g ? (g.title || basename(g.path)) : "Kein Spiel zugeordnet", title: g ? g.path : "" }),
+        el("div", { class: "row-sub", text: g ? `${src}${extra}` : `Seriennummer ${s.serial}` })),
+      el("span", { class: "row-end" },
+        g && g.source === "chosen" ? el("button", { class: "button plain", type: "button", onclick: () => clearGame(s.serial), text: "Zurücksetzen" }) : null,
+        el("button", { class: "button plain", type: "button", onclick: () => chooseGame(s.serial), text: g ? "Andere Datei…" : "Spiel wählen…" })))),
+    el("p", { class: "subtle spaced", text: "„Spielen“ sichert zuerst alle Spielstände, startet dann PCSX2 mit diesem Spiel und sichert nach dem Beenden erneut. Den Spielstand lädst du wie gewohnt im Spiel." }),
   ];
-  if (isImage || !s.unit) return el("div", { class: "row" }, body);
-  return el("button", { class: "row", type: "button", onclick: () => openVersions(s.unit, title) },
-    body, el("span", { class: "row-end" }, statusEl(s.unit), plural(s.unit.versions.length, "version", "versions"), icon("chevron", "chevron")));
+}
+
+function openGameSheet(s, title) {
+  openSheet(() => [
+    el("h2", { id: "sheet-title", text: title }),
+    el("p", { class: "subtle", text: "Spielstand auf einer Kartendatei. Versionen gibt es für die ganze Karte." }),
+    ...gameSection(s),
+    el("div", { class: "sheet-actions" },
+      el("button", { class: "button", type: "button", "data-autofocus": true, onclick: closeSheet, text: "Fertig" }),
+      s.game ? el("button", { class: "button primary", type: "button", disabled: Boolean(state.session) || pcsx2Running(state.ov) !== "closed" || !state.ov.pcsx2_exe, onclick: () => { closeSheet(); play(s.serial); }, text: "Spielen" }) : null),
+  ]);
+}
+
+function sessionBanner(sn) {
+  const name = sn.title || basename(sn.game);
+  const text = {
+    backing_up: `${name}: Spielstände werden vor dem Start gesichert…`,
+    started: `${name} läuft in PCSX2. Lade deinen Spielstand im Spiel. Nach dem Beenden von PCSX2 wird automatisch gesichert.`,
+    exited: `${name}: PCSX2 wurde beendet. Spielstände werden gesichert…`,
+    waiting_for_other_pcsx2: `${name}: Ein weiteres PCSX2-Fenster läuft noch. Gesichert wird, sobald es beendet ist.`,
+    backing_up_after: `${name}: Spielstände werden nach dem Spielen gesichert…`,
+  }[sn.step.step] || name;
+  return el("div", { class: "note warning" }, el("div", { class: "spinner" }), el("span", { text }));
 }
 
 function unitRow(title, unit, sheetTitle, sub) {
-  const subText = sub || (unit.versions.length ? `Last backup ${fmtTime(unit.versions[0].created_at)}` : "No backup yet");
+  const subText = sub || (unit.versions.length ? `Zuletzt gesichert ${fmtTime(unit.versions[0].created_at)}` : "Noch nicht gesichert");
   return el("button", { class: "row", type: "button", onclick: () => openVersions(unit, sheetTitle) },
     el("div", { class: "row-main" }, el("div", { class: "row-title", text: title }), el("div", { class: "row-sub", text: subText })),
-    el("span", { class: "row-end" }, statusEl(unit), plural(unit.versions.length, "version", "versions"), icon("chevron", "chevron")));
+    el("span", { class: "row-end" }, statusEl(unit), versions(unit.versions.length), icon("chevron", "chevron")));
 }
 
 function renderGone(main, gone) {
-  main.append(el("div", { class: "page-head" }, el("h2", { text: "Removed Saves" })));
-  main.append(el("p", { class: "subtle page-meta", text: "These saves are no longer on a memory card. Their stored versions are kept." }));
+  main.append(el("div", { class: "page-head" }, el("h2", { text: "Entfernte Spielstände" })));
+  main.append(el("p", { class: "subtle page-meta", text: "Diese Spielstände sind auf keiner Speicherkarte mehr. Ihre gesicherten Versionen bleiben erhalten." }));
   main.append(el("div", { class: "group" }, gone.map((u) => unitRow(u.unit_key, u, u.label, u.card_id))));
 }
 
 function renderAttention(main, ov) {
-  main.append(el("div", { class: "page-head" }, el("h2", { text: "Needs Attention" })));
-  main.append(el("p", { class: "subtle page-meta", text: "Nothing here is changed automatically." }));
+  main.append(el("div", { class: "page-head" }, el("h2", { text: "Bitte prüfen" })));
+  main.append(el("p", { class: "subtle page-meta", text: "Hier wird nichts automatisch verändert." }));
   if (ov.leftovers.length) {
-    main.append(el("h3", { class: "group-title", text: "Crash Leftovers" }));
+    main.append(el("h3", { class: "group-title", text: "Absturzreste" }));
     main.append(el("div", { class: "note" }, el("span", {
-      text: "PCSX2 left a temporary card file behind, for example after a crash. It may contain newer data than the card. Back it up, then resolve it with the command line: rgs orphan --card <name> --convert or --discard.",
+      text: "PCSX2 hat eine temporäre Kartendatei hinterlassen, zum Beispiel nach einem Absturz. Sie kann neuere Daten als die Karte enthalten. Erst sichern, dann über die Befehlszeile auflösen: rgs orphan --card <Name> --convert oder --discard.",
     })));
     main.append(el("div", { class: "group" }, ov.leftovers.map((u) => el("div", { class: "row" },
-      el("div", { class: "row-main" }, el("div", { class: "row-title", text: u.unit_key }), el("div", { class: "row-sub", text: `Belongs to ${u.card_id}` })),
-      el("span", { class: "row-end" }, statusEl(u), plural(u.versions.length, "version", "versions"))))));
+      el("div", { class: "row-main" }, el("div", { class: "row-title", text: u.unit_key }), el("div", { class: "row-sub", text: `Gehört zu ${u.card_id}` })),
+      el("span", { class: "row-end" }, statusEl(u), versions(u.versions.length))))));
   }
   if (ov.open_restores.length) {
-    main.append(el("h3", { class: "group-title", text: "Interrupted Restores" }));
+    main.append(el("h3", { class: "group-title", text: "Unterbrochene Wiederherstellungen" }));
     main.append(el("div", { class: "group" }, ov.open_restores.map((j) => el("div", { class: "row" },
       el("div", { class: "row-main" }, el("div", { class: "row-title", text: j.target }), el("div", { class: "row-sub", text: `${j.state}: ${j.detail}` }))))));
   }
@@ -280,24 +392,25 @@ function closeSheet() {
   document.getElementById("sheet-backdrop").hidden = true;
 }
 
-function openVersions(unit, title) {
+function openVersions(unit, title, save) {
   const s = statusOf(unit);
   openSheet(() => [
     el("h2", { id: "sheet-title", text: title }),
-    el("p", { class: "subtle", text: [s?.text, plural(unit.versions.length, "stored version", "stored versions")].filter(Boolean).join(" · ") }),
+    el("p", { class: "subtle", text: [s?.text, plural(unit.versions.length, "gesicherte Version", "gesicherte Versionen")].filter(Boolean).join(" · ") }),
     unit.versions.length
       ? el("div", { class: "group" }, unit.versions.map((v) => {
           const isCurrent = unit.head === v.id && unit.status?.status === "unchanged";
           return el("div", { class: "row" },
             el("div", { class: "row-main" },
               el("div", { class: "row-title", text: fmtTime(v.created_at) }),
-              el("div", { class: "row-sub", text: [`#${v.id}`, fmtSize(v.total_size), v.reason].join(" · ") })),
+              el("div", { class: "row-sub", text: [`#${v.id}`, fmtSize(v.total_size), reasonText(v.reason)].join(" · ") })),
             isCurrent
-              ? el("span", { class: "row-end", text: "Current" })
-              : el("button", { class: "button plain", type: "button", onclick: () => confirmRestore(v.id, title), text: "Restore…" }));
+              ? el("span", { class: "row-end", text: "Aktuell" })
+              : el("button", { class: "button plain", type: "button", onclick: () => confirmRestore(v.id, title), text: "Wiederherstellen…" }));
         }))
-      : el("div", { class: "note spaced" }, el("span", { text: "No version stored yet. Use Back Up Now while PCSX2 is closed." })),
-    el("div", { class: "sheet-actions" }, el("button", { class: "button", type: "button", "data-autofocus": true, onclick: closeSheet, text: "Done" })),
+      : el("div", { class: "note spaced" }, el("span", { text: "Noch keine Version gesichert. „Jetzt sichern“ funktioniert, solange PCSX2 beendet ist." })),
+    ...gameSection(save),
+    el("div", { class: "sheet-actions" }, el("button", { class: "button", type: "button", "data-autofocus": true, onclick: closeSheet, text: "Fertig" })),
   ]);
 }
 
@@ -306,46 +419,46 @@ async function confirmRestore(snapshotId, title) {
   try {
     plan = await invoke("plan_restore", { snapshotId });
   } catch (e) {
-    toast(`Cannot prepare the restore: ${errText(e)}`);
+    toast(`Wiederherstellung kann nicht vorbereitet werden: ${errText(e)}`);
     return;
   }
   const blocked = plan.blockers.length > 0;
   openSheet(() => [
-    el("h2", { id: "sheet-title", text: "Restore This Version?" }),
+    el("h2", { id: "sheet-title", text: "Diese Version wiederherstellen?" }),
     el("p", { class: "subtle", text: title }),
     el("dl", { class: "facts" },
       el("dt", { text: "Version" }), el("dd", { text: `#${plan.snapshot.id}, ${fmtTime(plan.snapshot.created_at)}` }),
-      el("dt", { text: "Size" }), el("dd", { text: `${fmtSize(plan.snapshot.total_size)} · ${plural(plan.snapshot.file_count, "file", "files")}` }),
-      el("dt", { text: "Fingerprint" }), el("dd", { class: "mono", text: plan.snapshot.unit_hash.slice(0, 16) })),
+      el("dt", { text: "Größe" }), el("dd", { text: `${fmtSize(plan.snapshot.total_size)} · ${plural(plan.snapshot.file_count, "Datei", "Dateien")}` }),
+      el("dt", { text: "Prüfwert" }), el("dd", { class: "mono", text: plan.snapshot.unit_hash.slice(0, 16) })),
     el("ol", { class: "steps" },
       plan.current_exists
-        ? el("li", { text: "The current content is backed up as a new version first, so this can be undone." })
-        : el("li", { text: "Nothing exists at this location yet; the version is created there." }),
-      el("li", { text: "The version is copied next to the card, checked, and then swapped in as a whole." }),
-      el("li", { text: "The result is verified against the stored fingerprint." })),
-    blocked ? el("div", { class: "note error spaced" }, el("span", { text: plan.blockers.join(" ") })) : null,
+        ? el("li", { text: "Der aktuelle Stand wird zuerst als neue Version gesichert. Das lässt sich also rückgängig machen." })
+        : el("li", { text: "An dieser Stelle gibt es noch nichts; die Version wird dort angelegt." }),
+      el("li", { text: "Die Version wird neben der Karte vorbereitet, geprüft und dann als Ganzes eingesetzt." }),
+      el("li", { text: "Das Ergebnis wird mit dem gespeicherten Prüfwert verglichen." })),
+    blocked ? el("div", { class: "note error spaced" }, el("span", { text: plan.blockers.map(blockerText).join(" ") })) : null,
     el("div", { class: "sheet-actions" },
-      el("button", { class: "button", type: "button", "data-autofocus": true, onclick: closeSheet, text: "Cancel" }),
-      el("button", { class: "button primary", type: "button", disabled: blocked, onclick: (ev) => doRestore(ev.currentTarget, snapshotId), text: "Restore" })),
+      el("button", { class: "button", type: "button", "data-autofocus": true, onclick: closeSheet, text: "Abbrechen" }),
+      el("button", { class: "button primary", type: "button", disabled: blocked, onclick: (ev) => doRestore(ev.currentTarget, snapshotId), text: "Wiederherstellen" })),
   ]);
 }
 
 async function doRestore(button, snapshotId) {
   state.busy = true;
   button.disabled = true;
-  button.textContent = "Restoring…";
+  button.textContent = "Wird wiederhergestellt…";
   try {
     const r = await invoke("restore", { snapshotId });
     state.busy = false;
     closeSheet();
-    if (r.outcome.outcome === "already_current") toast("Already identical to this version. Nothing was changed.");
+    if (r.outcome.outcome === "already_current") toast("Der Spielstand entspricht bereits dieser Version. Es wurde nichts verändert.");
     else toast(r.outcome.pre_snapshot != null
-      ? `Restored and verified. The previous content is kept as version #${r.outcome.pre_snapshot}.`
-      : "Restored and verified.", 7000);
+      ? `Wiederhergestellt und geprüft. Der vorherige Stand ist als Version #${r.outcome.pre_snapshot} gesichert.`
+      : "Wiederhergestellt und geprüft.", 7000);
   } catch (e) {
     state.busy = false;
     closeSheet();
-    toast(`Restore failed, nothing was replaced: ${errText(e)}`, 9000);
+    toast(`Wiederherstellung fehlgeschlagen, es wurde nichts ersetzt: ${errText(e)}`, 9000);
   }
   await load({ quiet: true });
 }
@@ -356,21 +469,84 @@ async function backupNow() {
   const b = document.getElementById("backup");
   state.busy = true;
   b.disabled = true;
-  b.textContent = "Backing Up…";
+  b.textContent = "Wird gesichert…";
   try {
     const r = await invoke("backup_now");
-    if (r.failed) toast(`${plural(r.failed, "item", "items")} could not be backed up: ${r.lines.filter((l) => l.error).map((l) => l.error).join("; ")}`, 9000);
-    else if (r.created) toast(`${plural(r.created, "new version", "new versions")} saved.`);
-    else toast("Everything was already backed up.");
+    if (r.failed) toast(`${plural(r.failed, "Eintrag konnte", "Einträge konnten")} nicht gesichert werden: ${r.lines.filter((l) => l.error).map((l) => l.error).join("; ")}`, 9000);
+    else if (r.created) toast(`${plural(r.created, "neue Version", "neue Versionen")} gesichert.`);
+    else toast("Alles war bereits gesichert.");
   } catch (e) {
-    toast(`Backup failed: ${errText(e)}`, 9000);
+    toast(`Sicherung fehlgeschlagen: ${errText(e)}`, 9000);
   } finally {
     state.busy = false;
-    b.textContent = "Back Up Now";
+    b.textContent = "Jetzt sichern";
   }
   await load({ quiet: true });
 }
 
+async function chooseGame(serial) {
+  try {
+    const path = await invoke("choose_game", { serial });
+    if (path) toast(`Spiel für ${serial} gemerkt: ${basename(path)}`);
+  } catch (e) {
+    toast(`Auswahl fehlgeschlagen: ${errText(e)}`, 9000);
+  }
+  closeSheet();
+  await load({ quiet: true });
+}
+
+async function clearGame(serial) {
+  try {
+    await invoke("clear_game", { serial });
+  } catch (e) {
+    toast(errText(e), 9000);
+  }
+  closeSheet();
+  await load({ quiet: true });
+}
+
+async function choosePcsx2() {
+  try {
+    const path = await invoke("choose_pcsx2");
+    if (path) toast(`PCSX2 gemerkt: ${path}`);
+  } catch (e) {
+    toast(`Auswahl fehlgeschlagen: ${errText(e)}`, 9000);
+  }
+  await load({ quiet: true });
+}
+
+async function play(serial) {
+  try {
+    await invoke("play", { serial });
+    state.session = await invoke("session_state");
+    render();
+  } catch (e) {
+    toast(errText(e), 9000);
+  }
+}
+
+function onSessionEvent(ev) {
+  const p = ev.payload;
+  const name = p.session.title || basename(p.session.game);
+  if (p.kind === "step") {
+    state.session = p.session;
+    render();
+    return;
+  }
+  state.session = null;
+  if (p.kind === "failed") {
+    toast(`${name}: ${errText(p.error)}`, 12000);
+  } else {
+    const r = p.report;
+    if (r.after_skipped) toast(`${name} beendet. Ein weiteres PCSX2 läuft noch, daher wurde noch nicht gesichert. Bitte später „Jetzt sichern“.`, 12000);
+    else if (r.after_failed) toast(`${name} beendet. Beim Sichern danach gab es Probleme; bitte „Bitte prüfen“ ansehen.`, 12000);
+    else if (r.changed) toast(`${name} beendet. ${plural(r.changed, "Spielstand wurde", "Spielstände wurden")} neu gesichert.`, 8000);
+    else toast(`${name} beendet. An den Spielständen hat sich nichts geändert.`, 8000);
+  }
+  load({ quiet: true });
+}
+
+window.__TAURI__.event.listen("session", onSessionEvent);
 document.getElementById("refresh").innerHTML = ICONS.refresh;
 document.getElementById("refresh").addEventListener("click", () => load({ quiet: true }));
 document.getElementById("backup").addEventListener("click", backupNow);

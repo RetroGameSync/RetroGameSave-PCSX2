@@ -499,7 +499,7 @@ fn cmd_restore(args: &Args) -> CmdResult {
         if !plan.blockers.is_empty() {
             println!("\nCannot restore right now:");
             for b in &plan.blockers {
-                println!("  - {b}");
+                println!("  - {}", b.message);
             }
             return Ok(true);
         }
@@ -542,53 +542,25 @@ fn now_utc() -> String {
 
 /// Mode A: back up, start PCSX2, wait for it to exit, back up what changed.
 fn cmd_launch(args: &Args) -> CmdResult {
+    use rgs_app::launch::{run_session, SessionStep};
     let adapter = locate(args)?;
-    let exe = args.pcsx2.clone().or_else(rgs_pcsx2::launch::default_exe).ok_or("PCSX2 not found; pass --pcsx2 <path to pcsx2-qt>")?;
-    let pargs = rgs_pcsx2::launch::launch_args(&adapter.paths, args.game.as_deref(), &args.extra)?;
     let mut st = open_state(args)?;
-    let pid = profile_id(&st, &adapter)?;
-    // The lock is held for the whole session: no restore can run while PCSX2 uses the cards.
-    let _lock = lock_and_gate(&st, pid, "launch session")?;
-    print_recovery(&run_recovery(&mut st)?);
-    let open = st.db.journal_open().map_err(|e| e.to_string())?;
-    if !open.is_empty() {
-        return Err(format!("{} interrupted restore(s) need attention (see `rgs recover`); not starting PCSX2", open.len()));
+    let exe = rgs_app::launch::pcsx2_exe(&st, args.pcsx2.as_deref()).ok_or("PCSX2 not found; pass --pcsx2 <path to pcsx2-qt>")?;
+    let report = run_session(&mut st, &adapter, &exe, args.game.as_deref(), &args.extra, |step| match step {
+        SessionStep::BackingUp => println!("[{}] Backing up before the session…", now_utc()),
+        SessionStep::Started { command } => println!("[{}] Starting {command}", now_utc()),
+        SessionStep::Exited { code } => println!("[{}] PCSX2 exited (code {}).", now_utc(), code.map_or("-".into(), |c| c.to_string())),
+        SessionStep::WaitingForOtherPcsx2 => println!("[{}] Another PCSX2 process is still running; waiting up to 30 s…", now_utc()),
+        SessionStep::BackingUpAfter => println!("[{}] Backing up after the session…", now_utc()),
+    })?;
+    print_recovery(&report.recovered);
+    print_snap_lines(&report.before, true);
+    if report.after_skipped {
+        return Err("another PCSX2 process is still running; not taking the post-session backup now (run `rgs snapshot` later)".into());
     }
-
-    let report = adapter.scan();
-    // Back up first (this also secures crash leftovers as recovery versions, plan §4.5), then decide.
-    println!("[{}] Backing up before the session…", now_utc());
-    let pre = snapshot_all(&mut st, pid, &report, "before launch");
-    print_snap_lines(&pre, true);
-    if report.discovery.has_blocking_findings() {
-        print_findings(&report.discovery.findings);
-        return Err("not starting PCSX2: resolve the errors above first (PCSX2 would overwrite crash leftovers); see `rgs orphan`".into());
-    }
-    if pre.iter().any(|l| l.error.is_some()) {
-        return Err("not starting PCSX2: the pre-launch backup failed for some units".into());
-    }
-
-    println!("[{}] Starting {} {}", now_utc(), exe.display(), pargs.iter().map(|a| a.to_string_lossy()).collect::<Vec<_>>().join(" "));
-    let status = std::process::Command::new(&exe).args(&pargs).status().map_err(|e| format!("could not start {}: {e}", exe.display()))?;
-    println!("[{}] PCSX2 exited ({status}).", now_utc());
-
-    // Process exit = cards closed and flushed (Phase 0 [R]). Make sure no other instance is still running.
-    let mut waited = 0;
-    while check_quiescent(&Probe).is_err() {
-        if waited >= 30 {
-            return Err("another PCSX2 process is still running; not taking the post-session backup now (run `rgs snapshot` later)".into());
-        }
-        std::thread::sleep(std::time::Duration::from_secs(1));
-        waited += 1;
-    }
-    let report = adapter.scan();
-    let post = snapshot_all(&mut st, pid, &report, "after session");
-    let changed = post.iter().filter(|l| matches!(l.outcome, Some(SnapshotOutcome::Created { .. }))).count();
-    println!("[{}] Session backup: {changed} unit(s) changed.", now_utc());
-    print_snap_lines(&post, true);
-    print_findings(&report.discovery.findings);
-    let failed = post.iter().any(|l| l.error.is_some());
-    Ok(failed || report.discovery.has_blocking_findings())
+    println!("[{}] Session backup: {} unit(s) changed.", now_utc(), report.changed);
+    print_snap_lines(&report.after, true);
+    Ok(report.after_failed)
 }
 
 /// Mode B skeleton: watch for PCSX2 sessions started by the user and back up after each one.
@@ -752,7 +724,7 @@ fn cmd_orphan(args: &Args) -> CmdResult {
 fn cmd_saves(args: &Args) -> CmdResult {
     let adapter = locate(args)?;
     let st = open_state(args)?;
-    let ov = rgs_app::overview::overview(&st, &adapter)?;
+    let ov = rgs_app::overview::overview(&st, &adapter, args.pcsx2.as_deref())?;
     if args.json {
         print_json(&ov)?;
         return Ok(false);
@@ -783,6 +755,9 @@ fn cmd_saves(args: &Args) -> CmdResult {
             let modified = s.modified.map(|t| format!("  {}", format_utc(t))).unwrap_or_default();
             let unit = s.unit.as_ref().map(|u| format!("  - {}, {} version(s)", status(u), u.versions.len())).unwrap_or_default();
             println!("  {title}{serial}  ({}, {} KiB){modified}{unit}", s.name, s.size.div_ceil(1024));
+            if let Some(g) = &s.game {
+                println!("      game: {} ({})", g.path.display(), match g.source { rgs_app::launch::GameSource::Chosen => "chosen", rgs_app::launch::GameSource::Pcsx2GameList => "PCSX2 game list" });
+            }
         }
     }
     for (head, list) in [("Crash leftovers", &ov.leftovers), ("Stored versions of saves no longer on disk", &ov.gone)] {
@@ -793,6 +768,7 @@ fn cmd_saves(args: &Args) -> CmdResult {
             }
         }
     }
+    println!("\nPCSX2 game list: {:?}; PCSX2 program: {}", ov.game_list, ov.pcsx2_exe.as_deref().map_or("not found".into(), |p| p.display().to_string()));
     print_findings(&ov.findings);
     Ok(false)
 }

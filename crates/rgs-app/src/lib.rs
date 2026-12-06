@@ -5,6 +5,7 @@
 //! write goes through the session lock, the PCSX2 quiescence gate, crash recovery, and the core
 //! snapshot/restore engines. Front ends only format and present the results.
 
+pub mod launch;
 pub mod overview;
 
 use rgs_adapter_api::{SaveUnit, Severity, UnitKind};
@@ -86,7 +87,7 @@ pub fn run_recovery(st: &mut State) -> Result<Vec<RecoveryAction>, String> {
     recover(&mut st.db, &st.store, &Pcsx2Env).map_err(|e| format!("recovery of interrupted restores failed: {e}"))
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct SnapLine {
     pub card_id: String,
     pub unit_key: String,
@@ -134,6 +135,20 @@ pub fn unit_label(card_id: &str, unit_key: &str) -> String {
     if card_id == unit_key { card_id.to_string() } else { format!("{card_id} :: {unit_key}") }
 }
 
+/// Why a restore cannot run now. `code` is stable (front ends translate it); `message` is English.
+#[derive(Debug, Clone, Serialize)]
+pub struct Blocker {
+    /// `blocking_finding`, `crash_leftover`, `folder_card_missing` or `pcsx2_running`.
+    pub code: &'static str,
+    pub message: String,
+}
+
+impl Blocker {
+    fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self { code, message: message.into() }
+    }
+}
+
 /// What a restore would do; produced without changing anything.
 #[derive(Debug, Clone, Serialize)]
 pub struct RestorePlan {
@@ -145,7 +160,7 @@ pub struct RestorePlan {
     /// Whether the unit currently exists on disk (and will be backed up before being replaced).
     pub current_exists: bool,
     /// Reasons the restore cannot run now; empty if it can.
-    pub blockers: Vec<String>,
+    pub blockers: Vec<Blocker>,
 }
 
 /// Checks a restore request and describes it. Read-only.
@@ -158,16 +173,16 @@ pub fn plan_restore(st: &State, adapter: &Pcsx2Adapter, snapshot_id: i64) -> Res
     let snapshot = st.db.snapshot(snapshot_id).map_err(|e| e.to_string())?.ok_or("version vanished")?;
     let report = adapter.scan();
     let current_exists = report.discovery.units.iter().any(|u| u.card_id == card_id && u.unit_key == unit_key);
-    let mut blockers: Vec<String> =
-        report.discovery.findings.iter().filter(|f| f.severity == Severity::Error).map(|f| f.message.clone()).collect();
+    let mut blockers: Vec<Blocker> =
+        report.discovery.findings.iter().filter(|f| f.severity == Severity::Error).map(|f| Blocker::new("blocking_finding", f.message.clone())).collect();
     if kind == UnitKind::CrashLeftover {
-        blockers.push("crash leftovers are never restored in place; use `rgs orphan` or export".into());
+        blockers.push(Blocker::new("crash_leftover", "crash leftovers are never restored in place; use `rgs orphan` or export"));
     }
     if kind == UnitKind::FolderSaveDir && !adapter.paths.memcards_dir.join(&card_id).join("_pcsx2_superblock").is_file() {
-        blockers.push(format!("folder card '{card_id}' does not exist here; export the version instead"));
+        blockers.push(Blocker::new("folder_card_missing", format!("folder card '{card_id}' does not exist here; export the version instead")));
     }
     if let Err(e) = check_quiescent(&Probe) {
-        blockers.push(format!("{e}; close PCSX2 first"));
+        blockers.push(Blocker::new("pcsx2_running", format!("{e}; close PCSX2 first")));
     }
     let label = unit_label(&card_id, &unit_key);
     Ok((RestorePlan { snapshot, card_id, unit_key, label, kind, current_exists, blockers }, report))
@@ -181,7 +196,7 @@ pub fn execute_restore(st: &mut State, adapter: &Pcsx2Adapter, snapshot_id: i64)
     let recovered = run_recovery(st)?;
     let (plan, report) = plan_restore(st, adapter, snapshot_id)?;
     if !plan.blockers.is_empty() {
-        return Err(plan.blockers.join("; "));
+        return Err(plan.blockers.iter().map(|b| b.message.as_str()).collect::<Vec<_>>().join("; "));
     }
     let mc = &adapter.paths.memcards_dir;
     let root = match plan.kind {

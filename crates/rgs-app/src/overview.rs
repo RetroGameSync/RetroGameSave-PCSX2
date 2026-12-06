@@ -5,6 +5,7 @@
 //! Nothing here writes to PCSX2 data. The state database is touched only to record units as seen
 //! (same as `rgs status`).
 
+use crate::launch::{pcsx2_exe, GameIndex, GameListStatus, GameRef};
 use crate::{checksum_only_change, profile_id, unit_label, Probe, State};
 use rgs_adapter_api::{Finding, SaveUnit, UnitKind};
 use rgs_core::db::{JournalRow, SnapshotRow};
@@ -47,6 +48,8 @@ pub struct SaveView {
     pub modified: Option<i64>,
     /// Folder cards: the save's own sync unit. Raw/no-ECC images: `None` (the whole image is one unit).
     pub unit: Option<UnitView>,
+    /// Game image this save would be played with (launcher), if known.
+    pub game: Option<GameRef>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -77,6 +80,10 @@ pub struct Overview {
     pub findings: Vec<Finding>,
     /// Interrupted restores waiting for recovery.
     pub open_restores: Vec<JournalRow>,
+    /// PCSX2's game list cache (used to find the game for a save).
+    pub game_list: GameListStatus,
+    /// PCSX2 program used by the launcher, if found.
+    pub pcsx2_exe: Option<PathBuf>,
 }
 
 fn newest_first(mut v: Vec<SnapshotRow>) -> Vec<SnapshotRow> {
@@ -127,13 +134,15 @@ fn image_saves(path: &std::path::Path) -> Result<Vec<SaveView>, String> {
             size: s.total_size,
             modified: s.modified.and_then(ps_time_unix),
             unit: None,
+            game: None,
             name: s.name,
         })
         .collect())
 }
 
 /// Builds the overview. Reads PCSX2 data only.
-pub fn overview(st: &State, adapter: &Pcsx2Adapter) -> Result<Overview, String> {
+/// `explicit_exe`: PCSX2 program given on the command line, if any.
+pub fn overview(st: &State, adapter: &Pcsx2Adapter, explicit_exe: Option<&std::path::Path>) -> Result<Overview, String> {
     let pid = profile_id(st, adapter)?;
     let report = adapter.scan();
     let units = &report.discovery.units;
@@ -157,6 +166,7 @@ pub fn overview(st: &State, adapter: &Pcsx2Adapter) -> Result<Overview, String> 
                             size: u.files.iter().map(|f| f.size).sum(),
                             modified: newest_mtime(&u.root, u),
                             unit: Some(view),
+                            game: None,
                         }),
                         UnitKind::FolderCardMeta => card_unit = Some(view),
                         _ => {}
@@ -178,6 +188,11 @@ pub fn overview(st: &State, adapter: &Pcsx2Adapter) -> Result<Overview, String> 
         }
         saves.sort_by_key(|s| s.title.as_deref().unwrap_or(&s.name).to_lowercase());
         cards.push(CardView { card_id: c.card_id.clone(), kind: c.kind, formatted: c.formatted, referenced_by: c.referenced_by.clone(), saves, card_unit, read_error });
+    }
+
+    let games = GameIndex::load(st, adapter)?;
+    for s in cards.iter_mut().flat_map(|c| c.saves.iter_mut()) {
+        s.game = s.serial.as_deref().and_then(|serial| games.resolve(serial));
     }
 
     let mut leftovers = Vec::new();
@@ -209,5 +224,7 @@ pub fn overview(st: &State, adapter: &Pcsx2Adapter) -> Result<Overview, String> 
         gone,
         findings: report.discovery.findings.clone(),
         open_restores: st.db.journal_open().map_err(|e| e.to_string())?,
+        game_list: games.status,
+        pcsx2_exe: pcsx2_exe(st, explicit_exe),
     })
 }

@@ -9,6 +9,7 @@
 pub mod config;
 pub mod discover;
 pub mod format;
+pub mod gamelist;
 pub mod iconsys;
 pub mod ini;
 pub mod launch;

@@ -26,6 +26,7 @@ encoding_rs = "0.8"
 rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
 tauri = { version = "2", features = ["custom-protocol"] }
 tauri-build = "2"
+tauri-plugin-dialog = "2"
 
 rgs-adapter-api = { path = "crates/rgs-adapter-api" }
 rgs-core = { path = "crates/rgs-core" }

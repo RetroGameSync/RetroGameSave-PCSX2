@@ -19,6 +19,7 @@ Direct dependencies (declared in the workspace `Cargo.toml`):
 | `rusqlite` (`bundled`, no default features) | 0.43 | MIT | rgs-core | Local state database (plan §4.3). Requires Rust ≥ 1.89 | Yes |
 | SQLite (C library, compiled in via `libsqlite3-sys` `bundled`) | 3.x | Public domain | rgs-core | Database engine | Yes. Compiled with the MSVC/system C compiler at build time |
 | `tauri` (default features + `custom-protocol`) | 2 (2.13.0) | Apache-2.0 OR MIT | rgs-gui | Desktop GUI shell (ADR-0004) | Yes. Pulls a large transitive tree, see the generated table |
+| `tauri-plugin-dialog` | 2 (2.9.0) | Apache-2.0 OR MIT | rgs-gui | Native file dialog to choose a game image or the PCSX2 program | Yes. Pulls `rfd` 0.18 (MIT), which needs Rust 1.92: rgs-gui declares `rust-version = "1.92"` |
 | `tauri-build` | 2 (2.8.0) | Apache-2.0 OR MIT | rgs-gui (build script) | Generates the Tauri context and Windows resources | Yes (build-time only) |
 
 System components used by the GUI, not shipped by this project:
@@ -31,7 +32,7 @@ System components used by the GUI, not shipped by this project:
 Transitive dependencies (from `Cargo.lock`) are listed in the generated table below.
 
 <!-- transitive:begin -->
-Resolved from `Cargo.lock` on 2026-12-06 (`cargo metadata`): 421 third-party packages,
+Resolved from `Cargo.lock` on 2026-12-06 (`cargo metadata`): 426 third-party packages,
 including the Tauri tree of `rgs-gui`. Many are compiled only for some targets (e.g. GTK/WebKitGTK
 bindings on Linux, `objc2` crates on macOS, `windows*` on Windows) but are listed because they
 appear in the lock file. No package is GPL-incompatible; the only copyleft licenses are MPL-2.0
@@ -259,6 +260,7 @@ appear in the lock file. No package is GPL-incompatible; the only copyleft licen
 | `objc2-io-surface` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | Yes |
 | `objc2-quartz-core` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | Yes |
 | `objc2-ui-kit` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | Yes |
+| `objc2-uniform-type-identifiers` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | Yes |
 | `objc2-user-notifications` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | Yes |
 | `objc2-web-kit` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | Yes |
 | `once_cell` | 1.21.4 | MIT OR Apache-2.0 | Yes |
@@ -298,6 +300,7 @@ appear in the lock file. No package is GPL-incompatible; the only copyleft licen
 | `regex-automata` | 0.4.19 | MIT OR Apache-2.0 | Yes |
 | `regex-syntax` | 0.8.12 | MIT OR Apache-2.0 | Yes |
 | `reqwest` | 0.13.5 | MIT OR Apache-2.0 | Yes |
+| `rfd` | 0.18.0 | MIT | Yes |
 | `rusqlite` | 0.43.0 | MIT | Yes |
 | `rustc_version` | 0.4.1 | MIT OR Apache-2.0 | Yes |
 | `rustc-hash` | 2.1.4 | Apache-2.0 OR MIT | Yes |
@@ -354,6 +357,9 @@ appear in the lock file. No package is GPL-incompatible; the only copyleft licen
 | `tauri-build` | 2.8.0 | Apache-2.0 OR MIT | Yes |
 | `tauri-codegen` | 2.8.0 | Apache-2.0 OR MIT | Yes |
 | `tauri-macros` | 2.8.0 | Apache-2.0 OR MIT | Yes |
+| `tauri-plugin` | 2.8.0 | Apache-2.0 OR MIT | Yes |
+| `tauri-plugin-dialog` | 2.9.0 | Apache-2.0 OR MIT | Yes |
+| `tauri-plugin-fs` | 2.8.0 | Apache-2.0 OR MIT | Yes |
 | `tauri-runtime` | 2.13.0 | Apache-2.0 OR MIT | Yes |
 | `tauri-runtime-wry` | 2.13.0 | Apache-2.0 OR MIT | Yes |
 | `tauri-utils` | 2.11.0 | Apache-2.0 OR MIT | Yes |
