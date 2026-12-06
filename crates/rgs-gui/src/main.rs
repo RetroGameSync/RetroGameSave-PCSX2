@@ -31,8 +31,8 @@ use tauri_plugin_dialog::DialogExt;
 
 /// Error code the UI answers with the setup screen.
 const SETUP_REQUIRED: &str = "setup_required";
-/// Where testers get the source code (AGPL). `None` until the project owner decides (ADR-0005).
-const SOURCE_URL: Option<&str> = None;
+/// Where testers get the source code (AGPL, ADR-0005 item 8).
+const SOURCE_URL: Option<&str> = Some("https://github.com/RetroGameSync/RetroGameSave-PCSX2");
 const LICENSE_TEXT: &str = include_str!("../../../LICENSE");
 const THIRD_PARTY_NOTICES: &str = include_str!("../licenses/THIRD-PARTY-NOTICES.txt");
 

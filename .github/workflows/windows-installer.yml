@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Builds the Windows beta installer (ADR-0005) for a version tag (v*) or on demand, and keeps it as
-# a workflow artifact with its SHA-256 checksum. It does not publish a release and does not sign:
-# both need decisions by the project owner (where to publish, which certificate).
+# a workflow artifact with its SHA-256 checksum. For a version tag it also creates a GitHub release
+# as a DRAFT (ADR-0005 item 8): the project owner reviews and publishes it by hand. The installer is
+# not signed; that needs a decision by the project owner (which certificate).
 name: Windows installer
 
 on:
@@ -21,6 +22,16 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
+      - name: Tag matches the crate version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $base = ($tag -replace '^v', '') -replace '-.*$', ''
+          $line = Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1
+          $ver = $line.Matches[0].Groups[1].Value
+          if ($base -ne $ver) { Write-Error "Tag $tag does not match the workspace version $ver"; exit 1 }
+          "Tag $tag matches version $ver"
       - uses: dtolnay/rust-toolchain@stable
       - name: Tests
         run: cargo test --workspace --locked
@@ -47,3 +58,34 @@ jobs:
             target/release/bundle/nsis/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 30
+
+  draft-release:
+    name: Draft release
+    needs: installer
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    # The only job that may write: it creates the draft release. It builds and runs no project code.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: RetroGameSync-windows-installer
+          path: dist
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          prerelease=""
+          case "$TAG" in *-*) prerelease="--prerelease" ;; esac
+          cat > notes.md <<'EOF'
+          **Testversion (Beta) für Windows.** Bitte nur mit Spielständen verwenden, die zusätzlich anderswo gesichert sind.
+
+          - Installation: `RetroGameSync_*-setup.exe` herunterladen und starten (keine Administratorrechte nötig).
+          - Der Installer ist nicht signiert. Windows SmartScreen meldet deshalb „Der Computer wurde durch Windows geschützt“: „Weitere Informationen“ → „Trotzdem ausführen“.
+          - Prüfsumme: `SHA256SUMS.txt` (SHA-256).
+          - Anleitung: [docs/user-guide-de.md](https://github.com/RetroGameSync/RetroGameSave-PCSX2/blob/main/docs/user-guide-de.md)
+          EOF
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --draft $prerelease \
+            --verify-tag --title "RetroGameSync $TAG" --notes-file notes.md --generate-notes

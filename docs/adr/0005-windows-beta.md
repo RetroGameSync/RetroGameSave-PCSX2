@@ -28,8 +28,8 @@ Stage 1 is a **Windows beta for a small circle of known testers**:
 4. **Log file:** `<state>/logs/retrogamesync.log`, plain text, rotated at 1 MiB (one old file kept).
    It records actions and errors with paths, never save contents. Testers can send it on problems.
 5. **User guide:** a short German guide (`docs/user-guide-de.md`).
-6. **Still excluded:** code signing, automatic updates, publishing, macOS/Linux packages. Each
-   needs a decision by the project owner (cost, keys, infrastructure) and belongs to stage 2.
+6. **Still excluded:** code signing, automatic updates, macOS/Linux packages. Each needs a
+   decision by the project owner (cost, keys, infrastructure) and belongs to stage 2.
 
 Safety rules stay unchanged. In particular the app never touches a PCSX2 folder the user has not
 confirmed, and every write still goes through `rgs-app` (lock, PCSX2 gate, pre-backup, journal).
@@ -42,6 +42,12 @@ confirmed, and every write still goes through `rgs-app` (lock, PCSX2 gate, pre-b
    options). Resolution and upscaling have no command-line option in PCSX2
    (`pcsx2-qt/QtHost.cpp` `QtHost::ParseCommandLineOptions`, lines 2203–2344) [V]; they stay
    PCSX2 settings, which RetroGameSync does not edit.
+8. **Publishing** (added 2026-12-06 on the owner's request): the source code is public at
+   <https://github.com/RetroGameSync/RetroGameSave-PCSX2>, and the About page links there. A
+   version tag (`v*`) builds the installer and creates a GitHub release as a **draft** with the
+   installer and `SHA256SUMS.txt`; a tag with a suffix (`v0.1.0-beta.1`) is marked as a
+   pre-release, and the tag must match the workspace version. The owner reviews and publishes the
+   draft by hand; the workflow never publishes.
 
 ## Consequences
 
@@ -51,5 +57,5 @@ confirmed, and every write still goes through `rgs-app` (lock, PCSX2 gate, pre-b
 - Building the installer needs the Tauri CLI (`cargo-tauri`), which downloads NSIS during the
   build; both are build tools and are registered in `docs/dependencies.md`.
 - AGPL/GPL: a binary handed to others must come with the source or an offer to provide it, and
-  with the third-party license notices. Where the source is published is still open (no public
-  repository yet).
+  with the third-party license notices. The source is published in the public GitHub repository,
+  and the About page links to it (item 8).

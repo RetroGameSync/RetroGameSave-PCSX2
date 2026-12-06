@@ -78,10 +78,11 @@ the Tauri CLI (`cargo install tauri-cli --version "^2" --locked`, then `cargo ta
 `crates/rgs-gui`); after changing dependencies, regenerate the license notices with
 `tools/third-party-notices.ps1`.
 
-GitHub Actions (prepared, runs once the repository is on GitHub): `ci.yml` checks formatting,
-tests (Windows, Linux), Clippy (report only), the minimum Rust version and the license notices;
-`windows-installer.yml` builds the installer for a `v*` tag or on demand and keeps it as an
-artifact with a SHA-256 checksum. It neither signs nor publishes.
+GitHub Actions: `ci.yml` checks formatting, tests (Windows, Linux), Clippy (report only), the
+minimum Rust version and the license notices; `windows-installer.yml` builds the installer on
+demand or for a `v*` tag and keeps it as an artifact with a SHA-256 checksum. For a tag it also
+creates a draft GitHub release, which the maintainer publishes by hand. The installer is not
+signed yet.
 
 ## Usage example
 

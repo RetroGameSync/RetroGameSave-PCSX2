@@ -490,10 +490,12 @@ runners once the repository is on GitHub; nothing in the app connects to these s
 |---|---|---|---|---|
 | `actions/checkout` | v5 | MIT | Check out the repository | Pin to a commit SHA before the repository is public |
 | `actions/upload-artifact` | v4 | MIT | Keep the built installer and its checksum | Same |
+| `actions/download-artifact` | v4 | MIT | Hand the installer to the draft-release job (`v*` tags) | Same |
 | `dtolnay/rust-toolchain` | `stable`, `1.89` | MIT OR Apache-2.0 | Install Rust (MSRV job uses 1.89) | Same |
 
 The installer workflow also installs the Tauri CLI and lets it download NSIS (see Development
-tools). No caching action is used yet; adding one means registering it here first.
+tools). Its draft-release job uses the GitHub CLI (`gh`, MIT) preinstalled on the runner; it is
+the only job with write access to the repository contents and runs no project code. No caching action is used yet; adding one means registering it here first.
 ## Reference material (read, not copied)
 
 | Item | License | Use |

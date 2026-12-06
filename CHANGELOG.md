@@ -23,5 +23,6 @@ All notable changes to this project are documented here. The format follows
 - Windows beta preparation (ADR-0005): first-run folder setup, Settings and About pages, log file,
   third-party license notices, German user guide, NSIS installer configuration; PCSX2 start
   options (full screen, fast boot, Big Picture, extra options with a deny-list).
-- GitHub Actions workflows (CI and Windows installer artifact); `rustfmt.toml` and a one-time
+- About page links to the public source repository.
+- GitHub Actions workflows (CI, Windows installer artifact, draft release for `v*` tags); `rustfmt.toml` and a one-time
   formatting pass over the workspace.
