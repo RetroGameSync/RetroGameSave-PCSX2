@@ -7,6 +7,7 @@
 //! - `snapshot` copies new or changed units into the local snapshot store
 //! - `history`  lists stored versions
 //! - `verify`   re-hashes every stored version
+//! - `server`   optional sync with a self-hosted RetroGameSync server (ADR-0006): pair, upload
 
 use rgs_adapter_api::{SaveUnit, Severity, UnitKind};
 use rgs_app::{checksum_only_change, lock_and_gate, profile_id, run_recovery, snapshot_all, Pcsx2Env, Probe, SnapLine, State};
@@ -39,6 +40,10 @@ USAGE:
     rgs launch   [LOCATION] [--state <dir>] [--pcsx2 <exe>] [--game <image>] [-- <PCSX2 options>]
     rgs watch    [LOCATION] [--state <dir>] [--interval <s>] [--settle <n>]
     rgs orphan   --card <name> (--convert | --discard) [LOCATION] [--state <dir>] [--yes]
+    rgs server pair <url> [--name <device name>] [--state <dir>]
+    rgs server status [--state <dir>] [--json]
+    rgs server push [LOCATION] [--state <dir>] [--json]
+    rgs server unpair [--state <dir>] [--yes]
     rgs --version
 
 LOCATION (PCSX2 data folder; default: the OS default PCSX2 folder):
@@ -61,7 +66,15 @@ OTHER OPTIONS:
     --card <name>       orphan: the card whose crash leftover (<name>x) to resolve
     --convert           orphan: make the leftover the card's new content (previous content kept)
     --discard           orphan: remove the leftover (it stays in the store as a version)
+    --name <text>       server pair: how this device is listed in the dashboard
     --json              machine-readable output
+
+SERVER SYNC (optional, ADR-0006):
+    Without `rgs server pair` nothing is ever sent anywhere. Pairing shows a code here that
+    you enter in the server's dashboard (Devices -> Pair). Once paired, `launch` and `watch`
+    upload new versions after each backup; `server push` does it on demand. Uploads come from
+    the local snapshot store. If the server has a different newer version, both are kept
+    (open conflict in the dashboard); nothing is overwritten or merged.
 
 Only `restore` and `recover` write PCSX2 data. They first back up the current local
 version, replace a unit as a whole and verify it; they and `snapshot` refuse to run
@@ -87,6 +100,7 @@ struct Args {
     convert: bool,
     discard: bool,
     to: Option<PathBuf>,
+    name: Option<String>,
     yes: bool,
     hash: bool,
     json: bool,
@@ -105,6 +119,7 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--snapshot" => a.snapshot = Some(value("--snapshot")?.parse().map_err(|_| "--snapshot needs a number".to_string())?),
             "--to" => a.to = Some(value("--to")?.into()),
             "--yes" => a.yes = true,
+            "--name" => a.name = Some(value("--name")?),
             "--card" => a.card = Some(value("--card")?),
             "--convert" => a.convert = true,
             "--discard" => a.discard = true,
@@ -568,6 +583,9 @@ fn cmd_launch(args: &Args) -> CmdResult {
     }
     println!("[{}] Session backup: {} unit(s) changed.", now_utc(), report.changed);
     print_snap_lines(&report.after, true);
+    if !report.after_failed {
+        push_if_paired(&mut st, &adapter, "after session");
+    }
     Ok(report.after_failed)
 }
 
@@ -613,6 +631,7 @@ fn cmd_watch(args: &Args) -> CmdResult {
                 for f in report.discovery.findings.iter().filter(|f| f.severity >= Severity::Warning) {
                     println!("  {f}");
                 }
+                push_if_paired(&mut st, &adapter, "watch");
             }
         }
     }
@@ -790,9 +809,186 @@ fn cmd_saves(args: &Args) -> CmdResult {
     Ok(false)
 }
 
+// ---------------------------------------------------------------- server sync (ADR-0006)
+
+fn default_device_name() -> String {
+    std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).ok().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "RetroGameSync device".into())
+}
+
+fn cmd_server_pair(args: &Args, url: &str) -> CmdResult {
+    use rgs_remote::PairingPoll;
+    let st = open_state(args)?;
+    let name = args.name.clone().unwrap_or_else(default_device_name);
+    let p = rgs_remote::start_pairing(&st.db, url, &name).map_err(|e| e.to_string())?;
+    println!("Pairing code:   {}", p.code);
+    println!("\nOpen {} in your browser, sign in, go to Devices -> Pair and enter this code.", p.server_url());
+    println!("The code is valid until {} and works once. Waiting… (Ctrl+C cancels)", format_utc(p.expires_at));
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        match p.poll(&st.db, &st.dir).map_err(|e| e.to_string())? {
+            PairingPoll::Waiting => {}
+            PairingPoll::Expired => return Err("the code expired or was locked after wrong attempts; run `rgs server pair` again".into()),
+            PairingPoll::Completed(s) => {
+                println!("\nPaired with {} as \"{}\" (device {}).", s.url, s.device_name, s.device_id);
+                println!("New versions are uploaded after each `rgs launch` / `rgs watch` backup, or with `rgs server push`.");
+                return Ok(false);
+            }
+        }
+    }
+}
+
+fn cmd_server_status(args: &Args) -> CmdResult {
+    let st = open_state(args)?;
+    let Some(server) = st.db.remote_server().map_err(|e| e.to_string())? else {
+        if args.json {
+            print_json(&serde_json::json!({ "paired": false }))?;
+        } else {
+            println!("Not paired with a server. Everything stays on this computer.");
+        }
+        return Ok(false);
+    };
+    let info = rgs_remote::Session::open(&st.db, &st.dir).and_then(|mut s| s.device_info());
+    if args.json {
+        let (device, error) = match &info {
+            Ok(d) => (serde_json::to_value(d).ok(), None),
+            Err(e) => (None, Some(e.to_string())),
+        };
+        print_json(&serde_json::json!({ "paired": true, "server": server, "device": device, "error": error }))?;
+        return Ok(info.is_err());
+    }
+    println!("Server:  {}\nDevice:  {} ({})\nPaired:  {}", server.url, server.device_name, server.device_id, format_utc(server.paired_at));
+    match info {
+        Ok(d) => {
+            if let Some(until) = d.confirm_until {
+                println!(
+                    "Confirmed until: {}{}",
+                    format_utc(until),
+                    if d.confirmation_expired { " (expired: confirm this device in the dashboard)" } else { "" }
+                );
+            }
+            println!("Remote launch: {}", if d.remote_launch_enabled { "on" } else { "off" });
+            Ok(false)
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn print_push(report: &rgs_remote::PushReport) {
+    use rgs_remote::PushOutcome as O;
+    for l in &report.lines {
+        let label = rgs_app::unit_label(&l.card_id, &l.unit_key);
+        let text = match &l.outcome {
+            O::InSync { .. } => continue,
+            O::Uploaded { version_id, blobs_uploaded } => format!("uploaded (server version {version_id}, {blobs_uploaded} new file(s))"),
+            O::ConflictStored { version_id, .. } => {
+                format!("CONFLICT: the server has a different newer version; this one was kept next to it (version {version_id}). Decide in the dashboard.")
+            }
+            O::ConflictPending { .. } => "conflict still open on the server (decide in the dashboard)".into(),
+            O::RemoteNewer { version_id } => format!("the server has a newer version ({version_id}); not downloaded yet"),
+            O::LocalDeleted => "deleted here; the server copy is kept".into(),
+            O::RemoteDeleted => "deleted on the server; not uploaded again automatically".into(),
+            O::LimitReached => "not uploaded: the server's storage limit is reached (kept locally)".into(),
+            O::Failed { error } => format!("FAILED: {error}"),
+        };
+        println!("  {label:<48} {text}");
+    }
+    let n = |f: fn(&O) -> bool| report.count(f);
+    println!(
+        "  {} uploaded, {} in sync, {} conflict(s), {} problem(s).",
+        n(|o| matches!(o, O::Uploaded { .. })),
+        n(|o| matches!(o, O::InSync { .. })),
+        n(|o| matches!(o, O::ConflictStored { .. } | O::ConflictPending { .. })),
+        report.failed()
+    );
+}
+
+fn push(st: &mut State, adapter: &Pcsx2Adapter, note: &str) -> Result<rgs_remote::PushReport, String> {
+    let pid = profile_id(st, adapter)?;
+    let mut session = rgs_remote::Session::open(&st.db, &st.dir).map_err(|e| e.to_string())?;
+    rgs_remote::push_all(&mut st.db, &st.store, &mut session, pid, "pcsx2", note).map_err(|e| e.to_string())
+}
+
+/// After a local backup: upload if paired. A failure never affects the local backup.
+fn push_if_paired(st: &mut State, adapter: &Pcsx2Adapter, note: &str) {
+    if !matches!(st.db.remote_server(), Ok(Some(_))) {
+        return;
+    }
+    match push(st, adapter, note) {
+        Ok(r) => {
+            println!("[{}] Server upload:", now_utc());
+            print_push(&r);
+        }
+        Err(e) => println!("[{}] Server upload skipped: {e}. The local backup is complete; run `rgs server push` later.", now_utc()),
+    }
+}
+
+fn cmd_server_push(args: &Args) -> CmdResult {
+    let adapter = locate(args)?;
+    let mut st = open_state(args)?;
+    let report = push(&mut st, &adapter, args.reason.as_deref().unwrap_or("manual push"))?;
+    if args.json {
+        print_json(&report)?;
+    } else {
+        print_push(&report);
+    }
+    Ok(report.failed() > 0)
+}
+
+fn cmd_server_unpair(args: &Args) -> CmdResult {
+    let mut st = open_state(args)?;
+    let Some(server) = st.db.remote_server().map_err(|e| e.to_string())? else {
+        println!("Not paired with a server.");
+        return Ok(false);
+    };
+    if !args.yes {
+        println!("This forgets {} and this device's key. Local versions are kept; nothing is deleted on the server.", server.url);
+        println!("Also remove the device in the server's dashboard. Run again with --yes to unpair.");
+        return Ok(false);
+    }
+    rgs_remote::unpair(&mut st.db, &st.dir).map_err(|e| e.to_string())?;
+    println!("Unpaired from {}. Remove \"{}\" in the server's dashboard as well.", server.url, server.device_name);
+    Ok(false)
+}
+
+fn run_server(mut argv: impl Iterator<Item = String>) -> Result<CmdResult, String> {
+    let sub = argv.next().ok_or("server needs a subcommand: pair, status, push, unpair")?;
+    if sub == "pair" {
+        let url = argv.next().filter(|u| !u.starts_with("--")).ok_or("server pair needs the server address, e.g. rgs server pair https://saves.example.org")?;
+        let args = parse_args(argv)?;
+        return Ok(cmd_server_pair(&args, &url));
+    }
+    let args = parse_args(argv)?;
+    Ok(match sub.as_str() {
+        "status" => cmd_server_status(&args),
+        "push" => cmd_server_push(&args),
+        "unpair" => cmd_server_unpair(&args),
+        other => return Err(format!("unknown server subcommand '{other}'")),
+    })
+}
+
+fn exit(r: CmdResult) -> ExitCode {
+    match r {
+        Ok(false) => ExitCode::SUCCESS,
+        Ok(true) => ExitCode::from(2),
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let mut argv = std::env::args().skip(1);
     let cmd = argv.next();
+    if cmd.as_deref() == Some("server") {
+        return match run_server(argv) {
+            Ok(r) => exit(r),
+            Err(e) => {
+                eprintln!("error: {e}\n\n{USAGE}");
+                ExitCode::from(1)
+            }
+        };
+    }
     let run: fn(&Args) -> CmdResult = match cmd.as_deref() {
         Some("scan") => cmd_scan,
         Some("status") => cmd_status,
@@ -826,14 +1022,7 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    match run(&args) {
-        Ok(false) => ExitCode::SUCCESS,
-        Ok(true) => ExitCode::from(2),
-        Err(e) => {
-            eprintln!("error: {e}");
-            ExitCode::from(1)
-        }
-    }
+    exit(run(&args))
 }
 
 #[cfg(test)]

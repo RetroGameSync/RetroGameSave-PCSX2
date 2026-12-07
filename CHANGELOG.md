@@ -24,6 +24,10 @@ All notable changes to this project are documented here. The format follows
   third-party license notices, German user guide, NSIS installer configuration; PCSX2 start
   options (full screen, fast boot, Big Picture, extra options with a deny-list).
 - About page links to the public source repository.
+- Optional server sync, step 1 (ADR-0006): `rgs server pair/status/push/unpair`, new crate
+  `rgs-remote` (HTTPS via the system TLS and trust store, Ed25519 device key, short-lived tokens),
+  state database v4 (`remote_server`, `remote_units`). Uploads after `rgs launch` and `rgs watch`
+  backups when paired; conflicts are kept next to the server's head, never overwritten.
 - GitHub Actions workflows (CI, Windows installer artifact, draft release for `v*` tags); `rustfmt.toml` and a one-time
   formatting pass over the workspace.
 

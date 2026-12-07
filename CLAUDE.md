@@ -23,9 +23,12 @@ later saves from native console clients.
 - `docs/plan-phase0-phase1.md` — current implementation and test plan.
 - `docs/phase0/results.md` — runtime validation results (to be created).
 
-### Current phase: Phase 0 (runtime validation), then Phase 1 (local proof of concept)
+### Current phase: Phase 1 done; Phase 2 started (optional self-hosted server sync, ADR-0006)
 
-- **Not in scope now:** production cloud, payment system, full UIs, and the server (Phase 2).
+- **Not in scope now:** production cloud, payment system.
+- **Server sync:** the server lives in `RetroGameSync/RetroGameSync-Server` (`rgs-protocol` is
+  pinned to a commit of it). Sync stays optional; nothing is sent before the user pairs. Uploads
+  only so far; downloads must go through the existing restore engine (ADR-0006 "Later steps").
 - **Runtime tests:**
   - only with an isolated `-datapath` test profile and test cards,
   - never the user's real PCSX2 data root (`%USERPROFILE%\OneDrive\Dokumente\PCSX2`),

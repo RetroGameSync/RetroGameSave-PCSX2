@@ -8,6 +8,7 @@
 //! - `events`: append-only audit log
 //! - `restores`: restore journal (v2)
 //! - `game_files`, `settings`: launcher choices made by the user (v3); pointers only
+//! - `remote_server`, `remote_units`: optional server sync (v4, ADR-0006)
 //!
 //! Rows in `snapshots` are never deleted or updated in Phase 1.
 
@@ -21,7 +22,27 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use rusqlite::Error as DbError;
 
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
+
+/// v4: optional sync with a RetroGameSync server (ADR-0006). The device's private key is a file in
+/// the state folder, never a database value.
+const SCHEMA_V4: &str = "
+CREATE TABLE remote_server (
+    id           INTEGER PRIMARY KEY CHECK (id = 1),   -- at most one server per state folder
+    url          TEXT NOT NULL,
+    device_id    TEXT NOT NULL,
+    device_name  TEXT NOT NULL,
+    paired_at    INTEGER NOT NULL
+);
+CREATE TABLE remote_units (
+    unit_id              INTEGER PRIMARY KEY REFERENCES units(id),
+    server_unit_id       INTEGER,
+    base_version_id      INTEGER,   -- server version whose content equals units.base_snapshot
+    conflict_hash        TEXT,      -- local content already stored on the server as an open conflict
+    conflict_version_id  INTEGER,
+    updated_at           INTEGER NOT NULL
+);
+";
 
 /// v3: game image chosen by the user for a serial (launcher; a pointer only, never a copy).
 const SCHEMA_V3: &str = "
@@ -134,6 +155,24 @@ pub struct JournalRow {
     pub detail: String,
 }
 
+/// The server this state folder is paired with (ADR-0006).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RemoteServer {
+    pub url: String,
+    pub device_id: String,
+    pub device_name: String,
+    pub paired_at: i64,
+}
+
+/// Sync state of one unit with the paired server.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct RemoteUnitRow {
+    pub server_unit_id: Option<i64>,
+    pub base_version_id: Option<i64>,
+    pub conflict_hash: Option<String>,
+    pub conflict_version_id: Option<i64>,
+}
+
 pub struct StateDb {
     conn: Connection,
 }
@@ -173,6 +212,9 @@ impl StateDb {
         }
         if version < 3 {
             conn.execute_batch(&format!("BEGIN; {SCHEMA_V3} PRAGMA user_version = 3; COMMIT;"))?;
+        }
+        if version < 4 {
+            conn.execute_batch(&format!("BEGIN; {SCHEMA_V4} PRAGMA user_version = 4; COMMIT;"))?;
         }
         Ok(StateDb { conn })
     }
@@ -375,6 +417,89 @@ impl StateDb {
             .optional()
     }
 
+    // ------------------------------------------------------------ server sync (v4)
+
+    pub fn remote_server(&self) -> Result<Option<RemoteServer>, DbError> {
+        self.conn
+            .query_row("SELECT url, device_id, device_name, paired_at FROM remote_server WHERE id = 1", [], |r| {
+                Ok(RemoteServer { url: r.get(0)?, device_id: r.get(1)?, device_name: r.get(2)?, paired_at: r.get(3)? })
+            })
+            .optional()
+    }
+
+    /// Records a completed pairing. Refuses to replace an existing pairing (unpair first), so sync
+    /// state of one server can never be applied to another.
+    pub fn set_remote_server(&self, s: &RemoteServer) -> Result<(), DbError> {
+        if self.remote_server()?.is_some() {
+            return Err(bad_data("this state folder is already paired with a server; unpair first".into()));
+        }
+        self.conn.execute(
+            "INSERT INTO remote_server (id, url, device_id, device_name, paired_at) VALUES (1, ?1, ?2, ?3, ?4)",
+            params![s.url, s.device_id, s.device_name, s.paired_at],
+        )?;
+        self.log_event("server_paired", None, &format!("paired with {} as device {}", s.url, s.device_id))
+    }
+
+    /// Forgets the server and every unit's sync state, in one transaction. Local snapshots are kept.
+    pub fn clear_remote(&mut self) -> Result<(), DbError> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM remote_units", [])?;
+        tx.execute("UPDATE units SET base_snapshot = NULL", [])?;
+        tx.execute("DELETE FROM remote_server", [])?;
+        tx.execute("INSERT INTO events (ts, kind, unit_id, detail) VALUES (?1, 'server_unpaired', NULL, 'server sync state cleared')", params![now()])?;
+        tx.commit()
+    }
+
+    pub fn remote_unit(&self, unit_id: i64) -> Result<RemoteUnitRow, DbError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT server_unit_id, base_version_id, conflict_hash, conflict_version_id FROM remote_units WHERE unit_id = ?1",
+                params![unit_id],
+                |r| Ok(RemoteUnitRow { server_unit_id: r.get(0)?, base_version_id: r.get(1)?, conflict_hash: r.get(2)?, conflict_version_id: r.get(3)? }),
+            )
+            .optional()?
+            .unwrap_or_default())
+    }
+
+    /// Both sides agree on `snapshot_id` (= server version `version_id`): it becomes the unit's base
+    /// and any recorded conflict is cleared. One transaction.
+    pub fn mark_synced(&mut self, unit_id: i64, snapshot_id: i64, server_unit_id: i64, version_id: i64) -> Result<(), DbError> {
+        let tx = self.conn.transaction()?;
+        let n = tx.execute(
+            "UPDATE units SET base_snapshot = ?1 WHERE id = ?2 AND EXISTS (SELECT 1 FROM snapshots WHERE id = ?1 AND unit_id = ?2)",
+            params![snapshot_id, unit_id],
+        )?;
+        if n != 1 {
+            return Err(bad_data(format!("snapshot {snapshot_id} does not belong to unit {unit_id}")));
+        }
+        tx.execute(
+            "INSERT INTO remote_units (unit_id, server_unit_id, base_version_id, conflict_hash, conflict_version_id, updated_at)
+             VALUES (?1, ?2, ?3, NULL, NULL, ?4)
+             ON CONFLICT (unit_id) DO UPDATE SET server_unit_id = excluded.server_unit_id, base_version_id = excluded.base_version_id,
+                conflict_hash = NULL, conflict_version_id = NULL, updated_at = excluded.updated_at",
+            params![unit_id, server_unit_id, version_id, now()],
+        )?;
+        tx.execute(
+            "INSERT INTO events (ts, kind, unit_id, detail) VALUES (?1, 'synced', ?2, ?3)",
+            params![now(), unit_id, format!("snapshot {snapshot_id} = server version {version_id}")],
+        )?;
+        tx.commit()
+    }
+
+    /// The local content `unit_hash` was stored on the server next to its head as an open conflict.
+    /// The base stays unchanged until the user decides.
+    pub fn mark_conflict_stored(&self, unit_id: i64, server_unit_id: i64, unit_hash: &Sha256Hex, version_id: i64) -> Result<(), DbError> {
+        self.conn.execute(
+            "INSERT INTO remote_units (unit_id, server_unit_id, base_version_id, conflict_hash, conflict_version_id, updated_at)
+             VALUES (?1, ?2, NULL, ?3, ?4, ?5)
+             ON CONFLICT (unit_id) DO UPDATE SET server_unit_id = excluded.server_unit_id, conflict_hash = excluded.conflict_hash,
+                conflict_version_id = excluded.conflict_version_id, updated_at = excluded.updated_at",
+            params![unit_id, server_unit_id, unit_hash.as_str(), version_id, now()],
+        )?;
+        self.log_event("conflict_stored", Some(unit_id), &format!("local {unit_hash} kept on the server as conflict version {version_id}"))
+    }
+
     // ------------------------------------------------------------ restore journal
 
     pub fn journal_begin(&self, unit_id: i64, snapshot_id: i64, target: &str, staging: &str) -> Result<i64, DbError> {
@@ -450,6 +575,47 @@ mod tests {
     }
 
     #[test]
+    fn remote_sync_state() {
+        let mut db = StateDb::open_in_memory().unwrap();
+        let s = RemoteServer { url: "https://x".into(), device_id: "d1".into(), device_name: "PC".into(), paired_at: 5 };
+        db.set_remote_server(&s).unwrap();
+        assert_eq!(db.remote_server().unwrap(), Some(s.clone()));
+        assert!(db.set_remote_server(&s).is_err(), "a second pairing must not replace the first");
+
+        let p = db.profile_id("pcsx2", "C:/x").unwrap();
+        let unit = SaveUnit {
+            adapter: "pcsx2".into(),
+            card_id: "Mcd001.ps2".into(),
+            unit_key: "Mcd001.ps2".into(),
+            kind: rgs_adapter_api::UnitKind::RawImage,
+            root: "C:/x".into(),
+            files: vec![],
+            game_hint: None,
+        };
+        let u = db.touch_unit(p, &unit).unwrap();
+        let m = UnitManifest::from_entries(vec![FileEntry { rel_path: "Mcd001.ps2".into(), size: 1, sha256: Sha256Hex::of_bytes(b"x") }]);
+        let snap = db.insert_snapshot(u, &m, "test").unwrap();
+        assert_eq!(db.remote_unit(u).unwrap(), RemoteUnitRow::default());
+        assert!(db.mark_synced(u, 999, 7, 70).is_err());
+
+        db.mark_conflict_stored(u, 7, &m.unit_hash, 71).unwrap();
+        let r = db.remote_unit(u).unwrap();
+        assert_eq!((r.conflict_hash.as_deref(), r.conflict_version_id, r.base_version_id), (Some(m.unit_hash.as_str()), Some(71), None));
+        assert!(db.base(u).unwrap().is_none());
+
+        db.mark_synced(u, snap, 7, 72).unwrap();
+        let r = db.remote_unit(u).unwrap();
+        assert_eq!((r.server_unit_id, r.base_version_id, r.conflict_hash), (Some(7), Some(72), None));
+        assert_eq!(db.base(u).unwrap().unwrap().id, snap);
+
+        db.clear_remote().unwrap();
+        assert!(db.remote_server().unwrap().is_none());
+        assert_eq!(db.remote_unit(u).unwrap(), RemoteUnitRow::default());
+        assert!(db.base(u).unwrap().is_none());
+        assert_eq!(db.head(u).unwrap().unwrap().id, snap, "local versions survive unpairing");
+    }
+
+    #[test]
     fn v2_database_upgrades_in_place() {
         let dir = std::env::temp_dir().join(format!("rgs-db-v2-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -461,8 +627,9 @@ mod tests {
         }
         let db = StateDb::open(&path).unwrap();
         let v: i64 = db.conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
-        assert_eq!(v, 3);
+        assert_eq!(v, SCHEMA_VERSION);
         assert_eq!(db.profile_id("pcsx2", "C:/x").unwrap(), 1);
+        assert!(db.remote_server().unwrap().is_none());
         db.set_game_file(1, "SLES-1", "D:/g.iso").unwrap();
         drop(db);
         std::fs::remove_dir_all(&dir).unwrap();

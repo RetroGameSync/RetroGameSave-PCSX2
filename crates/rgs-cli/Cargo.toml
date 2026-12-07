@@ -16,5 +16,6 @@ rgs-adapter-api.workspace = true
 rgs-core.workspace = true
 rgs-pcsx2.workspace = true
 rgs-app.workspace = true
+rgs-remote.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -14,8 +14,8 @@ The first supported emulator is [PCSX2](https://pcsx2.net/). PCSX2 is not modifi
 everything emulator-specific lives behind an adapter.
 
 > **Status: Phase 1, local proof of concept, with a Windows beta of the desktop app.** Everything
-> runs on one machine. There is no server and no cloud sync yet. Use it only with test data or with
-> saves you have backed up elsewhere.
+> runs on one machine unless you pair it with your own RetroGameSync server (first step: upload
+> only, ADR-0006). Use it only with test data or with saves you have backed up elsewhere.
 
 ## Safety first
 
@@ -46,6 +46,8 @@ sync convenience.* Concretely:
 | `rgs watch` | Back up after every PCSX2 session you start yourself (early skeleton) |
 | `rgs orphan --card <name>` | Resolve a crash leftover (`.binx`) that PCSX2 would otherwise overwrite |
 | `rgs recover` | Finish or roll back a restore that was interrupted |
+| `rgs server pair <url>` | Optional: pair with a self-hosted RetroGameSync server (code shown here, entered in its dashboard) |
+| `rgs server push` / `status` / `unpair` | Upload new versions to the paired server; show or remove the pairing |
 
 **Desktop app (early):** `retrogamesync` shows cards, saves (text only, no game images), backup status and stored
 versions, backs up on request and restores a version after a confirmation dialog. "Spielen" starts
@@ -109,6 +111,7 @@ crates/
   rgs-core/         hashing, snapshot store, state database, restore, conflicts, session lock
   rgs-pcsx2/        PCSX2 adapter (independent reimplementation, no PCSX2 code)
   rgs-app/          services shared by CLI and app (the only write path) and the save overview
+  rgs-remote/       optional sync with a self-hosted server: pairing, device auth, upload
   rgs-cli/          the `rgs` command
   rgs-gui/          the `retrogamesync` desktop app (Tauri 2, plain HTML/CSS/JS in ui/)
 docs/               architecture, plan, ADRs, dependency register, test results
