@@ -28,6 +28,10 @@ All notable changes to this project are documented here. The format follows
   `rgs-remote` (HTTPS via the system TLS and trust store, Ed25519 device key, short-lived tokens),
   state database v4 (`remote_server`, `remote_units`). Uploads after `rgs launch` and `rgs watch`
   backups when paired; conflicts are kept next to the server's head, never overwritten.
+- Server sync, step 2 (ADR-0006): `rgs server pull [--yes]` and `rgs server auto-pull on|off`
+  (before `launch`, default off). Downloads are size- and hash-checked before they enter the
+  store and applied through the guarded restore (`execute_restore_if_unchanged`): never over a
+  save that changed after the decision.
 - GitHub Actions workflows (CI, Windows installer artifact, draft release for `v*` tags); `rustfmt.toml` and a one-time
   formatting pass over the workspace.
 

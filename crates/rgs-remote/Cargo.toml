@@ -19,6 +19,9 @@ getrandom.workspace = true
 
 [dev-dependencies]
 rgs-adapter-api.workspace = true
+# The pull tests apply versions through the real restore path of the front ends.
+rgs-app.workspace = true
+rgs-pcsx2.workspace = true
 # End-to-end tests run the real server in-process (ADR-0006). Test-only, never shipped.
 rgs-server = { git = "https://github.com/RetroGameSync/RetroGameSync-Server", rev = "f35f994b708b4e1911b9b98e641bd2df5d56fd1f" }
 tokio = { version = "1", features = ["rt-multi-thread", "net"] }

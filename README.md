@@ -14,8 +14,8 @@ The first supported emulator is [PCSX2](https://pcsx2.net/). PCSX2 is not modifi
 everything emulator-specific lives behind an adapter.
 
 > **Status: Phase 1, local proof of concept, with a Windows beta of the desktop app.** Everything
-> runs on one machine unless you pair it with your own RetroGameSync server (first step: upload
-> only, ADR-0006). Use it only with test data or with saves you have backed up elsewhere.
+> runs on one machine unless you pair it with your own RetroGameSync server (upload and download
+> of saves, ADR-0006). Use it only with test data or with saves you have backed up elsewhere.
 
 ## Safety first
 
@@ -48,6 +48,7 @@ sync convenience.* Concretely:
 | `rgs recover` | Finish or roll back a restore that was interrupted |
 | `rgs server pair <url>` | Optional: pair with a self-hosted RetroGameSync server (code shown here, entered in its dashboard) |
 | `rgs server push` / `status` / `unpair` | Upload new versions to the paired server; show or remove the pairing |
+| `rgs server pull [--yes]` | Take over newer server versions of saves unchanged here (backup first, verified restore); `server auto-pull on` does it before `launch` |
 
 **Desktop app (early):** `retrogamesync` shows cards, saves (text only, no game images), backup status and stored
 versions, backs up on request and restores a version after a confirmation dialog. "Spielen" starts

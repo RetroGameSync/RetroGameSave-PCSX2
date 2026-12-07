@@ -15,6 +15,7 @@ use rgs_core::restore::{recover, restore, RecoveryAction, RestoreEnv, RestoreOut
 use rgs_core::session::{check_quiescent, ProcessProbe, SessionLock};
 use rgs_core::snapshot::{snapshot_unit, SnapshotOutcome};
 use rgs_core::store::Store;
+use rgs_core::{Sha256Hex, UnitManifest};
 use rgs_pcsx2::config::LocateOptions;
 use rgs_pcsx2::discover::ScanReport;
 use rgs_pcsx2::Pcsx2Adapter;
@@ -196,6 +197,35 @@ pub fn plan_restore(st: &State, adapter: &Pcsx2Adapter, snapshot_id: i64) -> Res
 /// Restores a stored version through the core engine (lock, gate, recovery, pre-backup, staging,
 /// verification, journaled swap).
 pub fn execute_restore(st: &mut State, adapter: &Pcsx2Adapter, snapshot_id: i64) -> Result<(RestoreOutcome, Vec<RecoveryAction>), String> {
+    match restore_guarded(st, adapter, snapshot_id, None)? {
+        GuardedRestore::Done { outcome, recovered } => Ok((outcome, recovered)),
+        GuardedRestore::LocalChanged { detail } => Err(detail),
+    }
+}
+
+/// Result of [`execute_restore_if_unchanged`].
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "snake_case", tag = "result")]
+pub enum GuardedRestore {
+    Done {
+        outcome: RestoreOutcome,
+        recovered: Vec<RecoveryAction>,
+    },
+    /// The unit on disk is no longer what the caller decided on; nothing was changed.
+    LocalChanged {
+        detail: String,
+    },
+}
+
+/// Like [`execute_restore`], but only while the unit on disk still has exactly the content
+/// `expected` (`None`: the unit must not exist). Checked under the session lock with PCSX2 closed,
+/// right before the restore, so a save made after the caller's decision is never replaced
+/// (server sync: such a change becomes a conflict instead).
+pub fn execute_restore_if_unchanged(st: &mut State, adapter: &Pcsx2Adapter, snapshot_id: i64, expected: Option<&Sha256Hex>) -> Result<GuardedRestore, String> {
+    restore_guarded(st, adapter, snapshot_id, Some(expected))
+}
+
+fn restore_guarded(st: &mut State, adapter: &Pcsx2Adapter, snapshot_id: i64, guard: Option<Option<&Sha256Hex>>) -> Result<GuardedRestore, String> {
     let pid = profile_id(st, adapter)?;
     let _lock = lock_and_gate(st, pid, "restore")?;
     let recovered = run_recovery(st)?;
@@ -203,16 +233,25 @@ pub fn execute_restore(st: &mut State, adapter: &Pcsx2Adapter, snapshot_id: i64)
     if !plan.blockers.is_empty() {
         return Err(plan.blockers.iter().map(|b| b.message.as_str()).collect::<Vec<_>>().join("; "));
     }
+    let current = report.discovery.units.iter().find(|u| u.card_id == plan.card_id && u.unit_key == plan.unit_key);
+    if let Some(expected) = guard {
+        let on_disk = match current {
+            None => None,
+            Some(u) => Some(UnitManifest::compute(u).map_err(|e| format!("{}: {e}", plan.label))?.unit_hash),
+        };
+        if on_disk.as_ref() != expected {
+            return Ok(GuardedRestore::LocalChanged { detail: format!("{} changed on this computer since the decision; not replaced", plan.label) });
+        }
+    }
     let mc = &adapter.paths.memcards_dir;
     let root = match plan.kind {
         UnitKind::FolderSaveDir | UnitKind::FolderCardMeta => mc.join(&plan.card_id),
         UnitKind::RawImage | UnitKind::NoEccImage | UnitKind::CrashLeftover => mc.clone(),
     };
-    let current = report.discovery.units.iter().find(|u| u.card_id == plan.card_id && u.unit_key == plan.unit_key);
     let staging = rgs_pcsx2::validate::staging_dir(mc);
     let req = RestoreRequest { profile_id: pid, snapshot_id, current, root: &root, kind: plan.kind, adapter: "pcsx2", staging_base: &staging };
     let out = restore(&mut st.db, &st.store, &Pcsx2Env, &req, None).map_err(|e| e.to_string());
     // Remove the empty staging base again so the memcards folder stays as PCSX2 left it.
     let _ = std::fs::remove_dir(&staging);
-    Ok((out?, recovered))
+    Ok(GuardedRestore::Done { outcome: out?, recovered })
 }

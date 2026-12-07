@@ -43,6 +43,8 @@ USAGE:
     rgs server pair <url> [--name <device name>] [--state <dir>]
     rgs server status [--state <dir>] [--json]
     rgs server push [LOCATION] [--state <dir>] [--json]
+    rgs server pull [LOCATION] [--state <dir>] [--yes]
+    rgs server auto-pull (on | off) [--state <dir>]
     rgs server unpair [--state <dir>] [--yes]
     rgs --version
 
@@ -75,6 +77,10 @@ SERVER SYNC (optional, ADR-0006):
     upload new versions after each backup; `server push` does it on demand. Uploads come from
     the local snapshot store. If the server has a different newer version, both are kept
     (open conflict in the dashboard); nothing is overwritten or merged.
+    `server pull` takes over newer server versions of saves that did not change here: shows
+    the plan, and with --yes downloads, verifies and restores them like `restore` (backup of
+    the current save first, PCSX2 must be closed). With `server auto-pull on`, `launch` does
+    this before starting PCSX2 (off by default).
 
 Only `restore` and `recover` write PCSX2 data. They first back up the current local
 version, replace a unit as a whole and verify it; they and `snapshot` refuse to run
@@ -569,6 +575,13 @@ fn cmd_launch(args: &Args) -> CmdResult {
     let adapter = locate(args)?;
     let mut st = open_state(args)?;
     let exe = rgs_app::launch::pcsx2_exe(&st, args.pcsx2.as_deref()).ok_or("PCSX2 not found; pass --pcsx2 <path to pcsx2-qt>")?;
+    if matches!(st.db.remote_server(), Ok(Some(_))) && auto_pull_enabled(&st) {
+        match pull(&mut st, &adapter, true) {
+            Ok(false) => {}
+            Ok(true) => println!("[{}] Some server versions were not taken over (see above); playing with the saves on this computer.", now_utc()),
+            Err(e) => println!("[{}] Server not checked: {e}. Playing with the saves on this computer.", now_utc()),
+        }
+    }
     let report = run_session(&mut st, &adapter, &exe, args.game.as_deref(), &args.extra, |step| match step {
         SessionStep::BackingUp => println!("[{}] Backing up before the session…", now_utc()),
         SessionStep::Started { command } => println!("[{}] Starting {command}", now_utc()),
@@ -884,7 +897,7 @@ fn print_push(report: &rgs_remote::PushReport) {
                 format!("CONFLICT: the server has a different newer version; this one was kept next to it (version {version_id}). Decide in the dashboard.")
             }
             O::ConflictPending { .. } => "conflict still open on the server (decide in the dashboard)".into(),
-            O::RemoteNewer { version_id } => format!("the server has a newer version ({version_id}); not downloaded yet"),
+            O::RemoteNewer { version_id } => format!("the server has a newer version ({version_id}); take it over with `rgs server pull`"),
             O::LocalDeleted => "deleted here; the server copy is kept".into(),
             O::RemoteDeleted => "deleted on the server; not uploaded again automatically".into(),
             O::LimitReached => "not uploaded: the server's storage limit is reached (kept locally)".into(),
@@ -934,6 +947,104 @@ fn cmd_server_push(args: &Args) -> CmdResult {
     Ok(report.failed() > 0)
 }
 
+pub const SETTING_AUTO_PULL: &str = "server_pull_before_launch";
+
+fn auto_pull_enabled(st: &State) -> bool {
+    matches!(st.db.setting(SETTING_AUTO_PULL), Ok(Some(v)) if v == "on")
+}
+
+fn print_plan(plan: &rgs_remote::PullPlan) {
+    for i in &plan.items {
+        let what = if i.expected_local.is_some() { "newer version on the server" } else { "only on the server" };
+        println!("  {:<48} {what} (version {}, {} bytes)", rgs_app::unit_label(&i.card_id, &i.unit_key), i.version_id, i.size);
+    }
+    for k in &plan.skipped {
+        let why = match k.reason {
+            "conflict" => "conflict: changed here and on the server; decide in the dashboard (`rgs server push` keeps both)",
+            "crash_leftover" => "crash leftover; never restored in place",
+            "remote_deleted" => "deleted on the server; the copy here is kept",
+            "local_deleted" => "deleted here; not brought back automatically",
+            other => other,
+        };
+        println!("  {:<48} skipped: {why}", rgs_app::unit_label(&k.card_id, &k.unit_key));
+    }
+}
+
+/// Plans and (with `apply`) performs a pull. Returns true if something could not be applied.
+fn pull(st: &mut State, adapter: &Pcsx2Adapter, apply: bool) -> Result<bool, String> {
+    use rgs_app::GuardedRestore;
+    if apply {
+        // Back up first: the decision is taken against what is on disk now.
+        rgs_app::backup_now(st, adapter, "before pull")?;
+    }
+    let pid = profile_id(st, adapter)?;
+    let mut session = rgs_remote::Session::open(&st.db, &st.dir).map_err(|e| e.to_string())?;
+    let plan = rgs_remote::plan_pull(&st.db, &mut session, pid, "pcsx2").map_err(|e| e.to_string())?;
+    if plan.items.is_empty() && plan.skipped.is_empty() {
+        println!("[{}] Nothing to take over from the server.", now_utc());
+        return Ok(false);
+    }
+    println!("[{}] From the server:", now_utc());
+    print_plan(&plan);
+    if !apply || plan.items.is_empty() {
+        if !plan.items.is_empty() {
+            println!("\nRun again with --yes to download and restore these versions (current saves are backed up first).");
+        }
+        return Ok(false);
+    }
+    let root = adapter.paths.memcards_dir.to_string_lossy().into_owned();
+    let mut problems = false;
+    for item in &plan.items {
+        let label = rgs_app::unit_label(&item.card_id, &item.unit_key);
+        let fetched = match rgs_remote::fetch(&mut st.db, &st.store, &mut session, pid, item, &root) {
+            Ok(f) => f,
+            Err(e @ (rgs_remote::RemoteError::Network(_) | rgs_remote::RemoteError::DeviceRevoked)) => return Err(e.to_string()),
+            Err(e) => {
+                println!("  {label:<48} FAILED to download: {e}. Nothing changed.");
+                problems = true;
+                continue;
+            }
+        };
+        match rgs_app::execute_restore_if_unchanged(st, adapter, fetched.snapshot_id, item.expected_local.as_ref()) {
+            Ok(GuardedRestore::Done { outcome, recovered }) => {
+                print_recovery(&recovered);
+                rgs_remote::record_applied(&mut st.db, &fetched).map_err(|e| e.to_string())?;
+                let how = match outcome {
+                    RestoreOutcome::Restored { pre_snapshot: Some(p), .. } => format!("taken over (previous content kept as version #{p})"),
+                    RestoreOutcome::Restored { .. } => "taken over".into(),
+                    RestoreOutcome::AlreadyCurrent { .. } => "already identical".into(),
+                };
+                println!("  {label:<48} {how}");
+            }
+            Ok(GuardedRestore::LocalChanged { detail }) => {
+                println!("  {label:<48} not taken over: {detail}");
+                problems = true;
+            }
+            Err(e) => {
+                println!("  {label:<48} not taken over: {e}");
+                problems = true;
+            }
+        }
+    }
+    Ok(problems)
+}
+
+fn cmd_server_pull(args: &Args) -> CmdResult {
+    let adapter = locate(args)?;
+    let mut st = open_state(args)?;
+    pull(&mut st, &adapter, args.yes)
+}
+
+fn cmd_server_auto_pull(args: &Args, value: &str) -> CmdResult {
+    let st = open_state(args)?;
+    match value {
+        "on" | "off" => st.db.set_setting(SETTING_AUTO_PULL, value).map_err(|e| e.to_string())?,
+        _ => return Err("auto-pull needs on or off".into()),
+    }
+    println!("Taking over newer server versions before `rgs launch`: {value}.");
+    Ok(false)
+}
+
 fn cmd_server_unpair(args: &Args) -> CmdResult {
     let mut st = open_state(args)?;
     let Some(server) = st.db.remote_server().map_err(|e| e.to_string())? else {
@@ -951,16 +1062,22 @@ fn cmd_server_unpair(args: &Args) -> CmdResult {
 }
 
 fn run_server(mut argv: impl Iterator<Item = String>) -> Result<CmdResult, String> {
-    let sub = argv.next().ok_or("server needs a subcommand: pair, status, push, unpair")?;
+    let sub = argv.next().ok_or("server needs a subcommand: pair, status, push, pull, auto-pull, unpair")?;
     if sub == "pair" {
         let url = argv.next().filter(|u| !u.starts_with("--")).ok_or("server pair needs the server address, e.g. rgs server pair https://saves.example.org")?;
         let args = parse_args(argv)?;
         return Ok(cmd_server_pair(&args, &url));
     }
+    if sub == "auto-pull" {
+        let value = argv.next().ok_or("server auto-pull needs on or off")?;
+        let args = parse_args(argv)?;
+        return Ok(cmd_server_auto_pull(&args, &value));
+    }
     let args = parse_args(argv)?;
     Ok(match sub.as_str() {
         "status" => cmd_server_status(&args),
         "push" => cmd_server_push(&args),
+        "pull" => cmd_server_pull(&args),
         "unpair" => cmd_server_unpair(&args),
         other => return Err(format!("unknown server subcommand '{other}'")),
     })

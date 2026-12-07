@@ -2,97 +2,15 @@
 //! End-to-end tests against the real RetroGameSync server, started in this process on 127.0.0.1
 //! with a temporary data folder. Only generated save data; no emulator involved.
 
+use common::{pair, temp, units, Browser, Server};
 use rgs_adapter_api::{SaveUnit, UnitFile, UnitKind};
 use rgs_core::db::StateDb;
 use rgs_core::snapshot::snapshot_unit;
 use rgs_core::store::Store;
-use rgs_remote::{push_all, start_pairing, unpair, PairingPoll, PushOutcome, RemoteError, Session};
-use serde_json::{json, Value};
+use rgs_remote::{push_all, start_pairing, unpair, PushOutcome, RemoteError, Session};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
-const PASSWORD: &str = "test-password-123";
-
-struct Server {
-    url: String,
-    rt: tokio::runtime::Runtime,
-    state: rgs_server::state::AppState,
-    dir: PathBuf,
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-fn temp(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("rgs-remote-{tag}-{}-{}", std::process::id(), rgs_server::util::random_id().unwrap()));
-    std::fs::create_dir_all(&d).unwrap();
-    d
-}
-
-impl Server {
-    fn start() -> Self {
-        let dir = temp("server");
-        let cfg = rgs_server::config::Config { data_dir: dir.clone(), ..Default::default() };
-        let state = rgs_server::build_state(cfg, Arc::new(rgs_server::util::SystemClock)).unwrap();
-        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
-        let router = rgs_server::api::router(state.clone());
-        let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        rt.spawn(async move { axum::serve(listener, router).await.unwrap() });
-        let s = Server { url, rt, state, dir };
-        s.add_user("alice");
-        s
-    }
-
-    fn add_user(&self, name: &str) {
-        let hash = rgs_server::auth::hash_password(PASSWORD).unwrap();
-        let (name, now, db) = (name.to_string(), self.state.now(), self.state.db.clone());
-        self.rt.block_on(db.call(move |c| rgs_server::api::accounts::create_user(c, now, &name, &hash, rgs_protocol::api::Role::Member))).unwrap();
-    }
-}
-
-/// The browser side: a logged-in dashboard session.
-struct Browser {
-    url: String,
-    cookie: String,
-    csrf: String,
-}
-
-fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder().http_status_as_error(false).build().into()
-}
-
-impl Browser {
-    fn login(s: &Server, user: &str) -> Self {
-        let mut r = agent()
-            .post(format!("{}/api/v1/auth/login", s.url))
-            .header("content-type", "application/json")
-            .send(json!({"username": user, "password": PASSWORD}).to_string())
-            .unwrap();
-        assert_eq!(r.status(), 200);
-        let cookie = r.headers().get("set-cookie").unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
-        let v: Value = serde_json::from_str(&r.body_mut().read_to_string().unwrap()).unwrap();
-        Browser { url: s.url.clone(), cookie, csrf: v["csrf_token"].as_str().unwrap().to_string() }
-    }
-
-    fn send(&self, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
-        let req = ureq::http::Request::builder()
-            .method(method)
-            .uri(format!("{}/api/v1{path}", self.url))
-            .header("cookie", &self.cookie)
-            .header("x-csrf-token", &self.csrf)
-            .header("content-type", "application/json")
-            .body(body.map(|b| b.to_string()).unwrap_or_default())
-            .unwrap();
-        let mut r = agent().run(req).unwrap();
-        let st = r.status().as_u16();
-        let text = r.body_mut().read_to_string().unwrap_or_default();
-        (st, serde_json::from_str(&text).unwrap_or(Value::Null))
-    }
-}
+mod common;
 
 struct Device {
     dir: PathBuf,
@@ -119,16 +37,8 @@ impl Device {
         Device { dir, db, store, pid, cards }
     }
 
-    /// Pairs through the real flow: code shown here, entered in the browser.
     fn pair(&self, s: &Server, b: &Browser, name: &str) -> String {
-        let p = start_pairing(&self.db, &s.url, name).unwrap();
-        assert_eq!(p.poll(&self.db, &self.dir).unwrap(), PairingPoll::Waiting);
-        let (st, v) = b.send("POST", "/devices/pair", Some(json!({"code": p.code})));
-        assert_eq!(st, 201, "{v}");
-        match p.poll(&self.db, &self.dir).unwrap() {
-            PairingPoll::Completed(server) => server.device_id,
-            other => panic!("{other:?}"),
-        }
+        pair(&self.db, &self.dir, s, b, name)
     }
 
     /// Writes a synthetic folder save and snapshots it locally.
@@ -155,12 +65,6 @@ impl Device {
         let r = push_all(&mut self.db, &self.store, &mut session, self.pid, "pcsx2", "test")?;
         Ok(r.lines.into_iter().map(|l| l.outcome).collect())
     }
-}
-
-fn units(b: &Browser) -> Vec<Value> {
-    let (st, v) = b.send("GET", "/units", None);
-    assert_eq!(st, 200);
-    v.as_array().unwrap().clone()
 }
 
 #[test]

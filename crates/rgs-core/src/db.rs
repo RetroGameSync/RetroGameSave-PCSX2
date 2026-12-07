@@ -370,6 +370,49 @@ impl StateDb {
         Ok(id)
     }
 
+    /// Records a version that came from elsewhere (e.g. downloaded from the server) **without**
+    /// making it the head: the head always describes what is on disk. A restore makes it the head
+    /// once it is verified in place. All blobs must already be in the store.
+    pub fn insert_snapshot_detached(&mut self, unit_id: i64, m: &UnitManifest, reason: &str) -> Result<i64, DbError> {
+        let json = serde_json::to_string(&m.files).map_err(|e| bad_data(e.to_string()))?;
+        let total: u64 = m.files.iter().map(|f| f.size).sum();
+        let t = now();
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "INSERT INTO snapshots (unit_id, unit_hash, total_size, file_count, files_json, reason, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![unit_id, m.unit_hash.as_str(), total as i64, m.files.len() as i64, json, reason, t],
+        )?;
+        let id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO events (ts, kind, unit_id, detail) VALUES (?1, 'snapshot_received', ?2, ?3)",
+            params![t, unit_id, format!("snapshot {id} {} ({reason})", m.unit_hash)],
+        )?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    /// Latest snapshot of a unit with exactly this content, if any (to avoid duplicate rows).
+    pub fn snapshot_with_hash(&self, unit_id: i64, unit_hash: &Sha256Hex) -> Result<Option<i64>, DbError> {
+        self.conn
+            .query_row("SELECT id FROM snapshots WHERE unit_id = ?1 AND unit_hash = ?2 ORDER BY id DESC LIMIT 1", params![unit_id, unit_hash.as_str()], |r| {
+                r.get(0)
+            })
+            .optional()
+    }
+
+    /// Returns the id of a unit known only from elsewhere (not yet on disk here), creating its row.
+    /// Discovery updates `root` and `last_seen` once the unit exists on disk.
+    pub fn ensure_unit(&self, profile_id: i64, card_id: &str, unit_key: &str, kind: &str, root: &str, game_hint: Option<&str>) -> Result<i64, DbError> {
+        let t = now();
+        self.conn.execute(
+            "INSERT INTO units (profile_id, card_id, unit_key, kind, root, game_hint, first_seen, last_seen) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)
+             ON CONFLICT (profile_id, card_id, unit_key) DO NOTHING",
+            params![profile_id, card_id, unit_key, kind, root, game_hint, t],
+        )?;
+        self.conn
+            .query_row("SELECT id FROM units WHERE profile_id = ?1 AND card_id = ?2 AND unit_key = ?3", params![profile_id, card_id, unit_key], |r| r.get(0))
+    }
+
     /// Unit id and identity of a snapshot.
     pub fn snapshot_unit_info(&self, snapshot_id: i64) -> Result<Option<(i64, String, String)>, DbError> {
         self.conn
@@ -607,6 +650,15 @@ mod tests {
         let r = db.remote_unit(u).unwrap();
         assert_eq!((r.server_unit_id, r.base_version_id, r.conflict_hash), (Some(7), Some(72), None));
         assert_eq!(db.base(u).unwrap().unwrap().id, snap);
+
+        // A received version is recorded without moving the head.
+        let m2 = UnitManifest::from_entries(vec![FileEntry { rel_path: "Mcd001.ps2".into(), size: 1, sha256: Sha256Hex::of_bytes(b"y") }]);
+        let got = db.insert_snapshot_detached(u, &m2, "pulled").unwrap();
+        assert_eq!(db.head(u).unwrap().unwrap().id, snap);
+        assert_eq!(db.snapshot_with_hash(u, &m2.unit_hash).unwrap(), Some(got));
+        let other = db.ensure_unit(p, "Mcd002.ps2", "Mcd002.ps2", "raw_image", "C:/x/memcards", None).unwrap();
+        assert_eq!(db.ensure_unit(p, "Mcd002.ps2", "Mcd002.ps2", "raw_image", "elsewhere", None).unwrap(), other);
+        assert!(db.head(other).unwrap().is_none());
 
         db.clear_remote().unwrap();
         assert!(db.remote_server().unwrap().is_none());

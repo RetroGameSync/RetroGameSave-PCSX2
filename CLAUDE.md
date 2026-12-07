@@ -27,8 +27,8 @@ later saves from native console clients.
 
 - **Not in scope now:** production cloud, payment system.
 - **Server sync:** the server lives in `RetroGameSync/RetroGameSync-Server` (`rgs-protocol` is
-  pinned to a commit of it). Sync stays optional; nothing is sent before the user pairs. Uploads
-  only so far; downloads must go through the existing restore engine (ADR-0006 "Later steps").
+  pinned to a commit of it). Sync stays optional; nothing is sent before the user pairs. Downloads
+  only ever reach a PCSX2 folder through `rgs_app::execute_restore_if_unchanged` (ADR-0006).
 - **Runtime tests:**
   - only with an isolated `-datapath` test profile and test cards,
   - never the user's real PCSX2 data root (`%USERPROFILE%\OneDrive\Dokumente\PCSX2`),

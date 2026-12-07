@@ -50,15 +50,33 @@ the client must never contact a server the user did not pair with.
    - `LocalDeleted` / `RemoteDeleted`: reported; deletions are never propagated.
    Uploads run after each `rgs launch` session and each `rgs watch` backup when paired, and on
    demand with `rgs server push`. A failed upload never affects the local backup.
-7. **Tests:** the end-to-end tests start the real server in-process (`rgs-server` as a pinned
-   test-only dependency) on 127.0.0.1 and use generated save data only.
+7. **Step 2: download (pull), added 2026-12-07 on the owner's request.** Only units where the
+   server changed and this device did not (`PullRemote`) are taken over; conflicts, deletions and
+   crash leftovers never are. Three phases:
+   1. *Plan* against the local heads (with `--yes` and before a launch, a backup runs first, so
+      the heads describe what is on disk).
+   2. *Fetch:* download the manifest and every missing blob; each blob is size- and SHA-256-checked
+      before it gets its content address in the local store (`Store::put_bytes`), the unit hash is
+      recomputed, and the version is recorded as a snapshot **without** becoming the head
+      (`insert_snapshot_detached`). Nothing outside the store changes; damaged data is refused.
+   3. *Apply* with `rgs_app::execute_restore_if_unchanged`: the normal restore (session lock,
+      PCSX2 gate, recovery, blockers, pre-backup, staging, validation, journaled swap, verification)
+      plus one check under the lock: the unit on disk must still have the content the decision was
+      based on (or still be absent). A save made in between is never replaced; it becomes a
+      conflict at the next upload. Only after a verified restore does the version become the base.
+   `rgs server pull` shows the plan and applies it with `--yes`. `rgs server auto-pull on` does the
+   same before `rgs launch` starts PCSX2 (default off). If the server cannot be reached, the game
+   starts with the saves on this computer; any divergence is kept as a conflict later.
+8. **Tests:** the end-to-end tests start the real server in-process (`rgs-server` as a pinned
+   test-only dependency) on 127.0.0.1 and use generated save data only. The pull tests use two
+   simulated computers with their own PCSX2 data folders and apply versions through the real
+   guarded restore (new card, changed card, local change between decision and restore, damaged
+   blob on the server).
 
 ## Later steps (separate decisions or ADR updates)
 
-- **Download (pull)** of a newer server version: fetch, verify every blob and the unit hash,
-  record it as a local snapshot ("pulled"), then apply it with the existing restore engine (lock,
-  PCSX2 gate, pre-backup, staging, journaled swap) before a launch. Opt-in first, with fault
-  injection tests (interrupted download, interrupted swap).
+- **Automatic pull** by default once the opt-in has been used for a while; pull in `rgs watch`
+  (not possible while PCSX2 runs, so only between sessions).
 - **Conflict decisions in the app** ("keep this device's", "take the server's", "keep both").
 - **Desktop app:** pairing dialog and sync status. This adds `rgs-remote` to the app, so the
   third-party notices (`tools/third-party-notices.ps1`, Windows) must be regenerated in the same

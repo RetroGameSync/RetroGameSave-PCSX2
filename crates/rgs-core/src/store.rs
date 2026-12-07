@@ -88,6 +88,32 @@ impl Store {
         result
     }
 
+    /// Stores bytes received from elsewhere (e.g. a server) under `expected`. The bytes are hashed
+    /// while written; if they do not hash to `expected` nothing is stored and an error returned.
+    pub fn put_bytes(&self, data: &[u8], expected: &Sha256Hex) -> io::Result<()> {
+        let actual = Sha256Hex::of_bytes(data);
+        if &actual != expected {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, format!("received data hashes to {actual}, expected {expected}")));
+        }
+        let tmp = self.tmp_path();
+        let result = (|| {
+            let mut out = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+            out.write_all(data)?;
+            out.sync_all()?;
+            drop(out);
+            // Re-hash what is on disk before it gets its content address.
+            let (on_disk, _) = sha256_file(&tmp)?;
+            if &on_disk != expected {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "temporary copy does not match its hash"));
+            }
+            self.commit_tmp(&tmp, expected)
+        })();
+        if tmp.exists() {
+            let _ = fs::remove_file(&tmp);
+        }
+        result
+    }
+
     /// Moves a fully written, synced temp file to its content address.
     fn commit_tmp(&self, tmp: &Path, hash: &Sha256Hex) -> io::Result<()> {
         let dest = self.object_path(hash);
@@ -195,6 +221,19 @@ pub(crate) mod tests {
         assert_eq!(store.read_verified(&h1).unwrap(), b"save data");
         assert!(fs::metadata(store.object_path(&h1)).unwrap().permissions().readonly());
         assert_eq!(fs::read_dir(t.0.join("store").join("tmp")).unwrap().count(), 0, "no staging leftovers");
+    }
+
+    #[test]
+    fn put_bytes_accepts_only_matching_content() {
+        let t = TempDir::new("putbytes");
+        let store = Store::open(t.0.join("store")).unwrap();
+        let h = Sha256Hex::of_bytes(b"from server");
+        assert_eq!(store.put_bytes(b"from servex", &h).unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert_eq!(store.check(&h).unwrap(), ObjectState::Missing, "wrong bytes are never stored");
+        store.put_bytes(b"from server", &h).unwrap();
+        store.put_bytes(b"from server", &h).unwrap();
+        assert_eq!(store.read_verified(&h).unwrap(), b"from server");
+        assert_eq!(fs::read_dir(t.0.join("store").join("tmp")).unwrap().count(), 0);
     }
 
     #[test]
